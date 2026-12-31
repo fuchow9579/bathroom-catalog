@@ -116,7 +116,7 @@
     const drawH = 3.30; // Bottom full-width drawing area
 
     for (let i = 0; i < items.length; i++) {
-      const { product: p, detailText, finishText } = items[i];
+      const { product: p, detailText, finishText, originText } = items[i];
       if (onProgress) onProgress(i + 1, items.length, p.code);
       const slide = pptx.addSlide();
       slide.background = { color: 'FFFFFF' };
@@ -141,6 +141,9 @@
 
       // 3. Left specification table (12 rows x 2 cols)
       const desc = (p.name || p.type || '').toUpperCase();
+      const originVal = (originText !== undefined && originText !== '')
+        ? originText
+        : ((p.attrs && p.attrs.Origin) || meta.origin || '');
       const finish = (finishText !== undefined && finishText !== '')
         ? finishText
         : (p.attrs && p.attrs.Colour ? p.attrs.Colour : 'Please refer to the photo');
@@ -156,7 +159,7 @@
         ],
         [
           { text: 'ORIGIN', options: { ...cellBase } },
-          { text: meta.origin || '', options: { ...cellBase } },
+          { text: originVal, options: { ...cellBase } },
         ],
         [
           {
