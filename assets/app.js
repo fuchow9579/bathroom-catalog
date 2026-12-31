@@ -135,20 +135,30 @@
   const loadJSON = (k, fallback) => { try { const v = ls.getItem(k); return v ? JSON.parse(v) : fallback; } catch { return fallback; } };
   const saveJSON = (k, v) => { try { ls.setItem(k, JSON.stringify(v)); } catch {} };
 
-  let proposalIds = loadJSON('bl_proposal_ids', []).filter(id => byId[id]);
-  let detailSpecs = loadJSON('bl_detailed_specs', {});
-  let finishOverrides = loadJSON('bl_finish_overrides', {});
-  let proposalMeta = Object.assign({
-    contact: 'Charles Chow',
-    tel: '95793732',
+  const DEFAULT_META = {
+    contact: '',
+    tel: '',
     origin: '',
     supplier: 'VSC Building Products Co. Ltd',
     address: '41 Lockhart Road, East Town Building, Wan Chai',
     fax: 'N/A',
-  }, loadJSON('bl_proposal_meta', {}));
+  };
+  const normalizeMeta = (m) => Object.assign({}, DEFAULT_META, m || {}, {
+    supplier: (m && m.supplier) ? m.supplier : DEFAULT_META.supplier,
+    address: (m && m.address) ? m.address : DEFAULT_META.address,
+    fax: (m && m.fax !== undefined && m.fax !== '') ? m.fax : DEFAULT_META.fax,
+  });
+
+  // Per-account storage key prefix so different Google accounts on a shared computer stay isolated
+  let cloudUser = null;
+  const userKey = base => cloudUser ? `bl_u_${cloudUser.uid}_${base}` : `bl_${base}`;
+
+  let proposalIds = loadJSON('bl_proposal_ids', []).filter(id => byId[id]);
+  let detailSpecs = loadJSON('bl_detailed_specs', {});
+  let finishOverrides = loadJSON('bl_finish_overrides', {});
+  let proposalMeta = normalizeMeta(loadJSON('bl_proposal_meta', {}));
 
   /* ---------- Cloud Sync (Firebase Auth + Firestore Starter Tier) ---------- */
-  let cloudUser = null;
   let cloudSaveTimer = null;
   let cloudSyncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
   let suppressCloudWrite = false;
@@ -186,6 +196,8 @@
     if (dsStatus) dsStatus.textContent = label;
     const psBanner = $('#proposal-sync-text');
     if (psBanner) psBanner.textContent = label;
+    const metaStatus = $('#meta-sync-status');
+    if (metaStatus) metaStatus.textContent = label;
   }
 
   function renderAuthSlot() {
@@ -239,13 +251,13 @@
   function toggleProposal(id) {
     if (inProposal(id)) {
       proposalIds = proposalIds.filter(x => x !== id);
-      saveJSON('bl_proposal_ids', proposalIds);
+      saveJSON(userKey('proposal_ids'), proposalIds);
       renderNav(parseHash().parts[0], parseHash().parts[1]);
       scheduleCloudSave();
       return false;
     }
     proposalIds.push(id);
-    saveJSON('bl_proposal_ids', proposalIds);
+    saveJSON(userKey('proposal_ids'), proposalIds);
     renderNav(parseHash().parts[0], parseHash().parts[1]);
     scheduleCloudSave();
     return true;
@@ -254,17 +266,17 @@
   function setDetailSpec(id, val) {
     if (val.trim()) detailSpecs[id] = val;
     else delete detailSpecs[id];
-    saveJSON('bl_detailed_specs', detailSpecs);
+    saveJSON(userKey('detailed_specs'), detailSpecs);
     scheduleCloudSave();
   }
   const getFinish = p => (finishOverrides[p.id] !== undefined ? finishOverrides[p.id] : (p.attrs && p.attrs.Colour ? p.attrs.Colour : 'Please refer to the photo'));
   function setFinish(id, val) {
     finishOverrides[id] = val;
-    saveJSON('bl_finish_overrides', finishOverrides);
+    saveJSON(userKey('finish_overrides'), finishOverrides);
     scheduleCloudSave();
   }
   function saveProposalMeta() {
-    saveJSON('bl_proposal_meta', proposalMeta);
+    saveJSON(userKey('proposal_meta'), proposalMeta);
     scheduleCloudSave();
   }
 
@@ -1458,7 +1470,10 @@
       </section>
 
       <section class="proposal-card">
-        <h2>2. Contact &amp; PowerPoint details</h2>
+        <div class="proposal-card__head">
+          <h2>2. Contact &amp; PowerPoint details</h2>
+          <span class="spec-saved" id="meta-sync-status">${cloudUser ? `Synced to cloud · ${esc(cloudUser.email || '')}` : 'Local only · Sign in with Google to sync across devices'}</span>
+        </div>
         <div class="proposal-meta-grid">
           <label class="field">
             <span>CONTACT</span>
@@ -1679,9 +1694,28 @@
     bindCloud.done = true;
 
     window.BL_CLOUD.onAuthChange((user, adminFlag) => {
+      const prevUid = cloudUser ? cloudUser.uid : null;
       cloudUser = user || null;
+      const nextUid = cloudUser ? cloudUser.uid : null;
       isAdmin = !!adminFlag;
       if (!isAdmin) editingSpecsId = null;
+
+      if (prevUid !== nextUid) {
+        if (!cloudUser) {
+          // Signed out: restore guest/blank defaults so previous user's Contact/Tel/Notes are cleared from view
+          proposalIds = loadJSON('bl_proposal_ids', []).filter(id => byId[id]);
+          detailSpecs = loadJSON('bl_detailed_specs', {});
+          finishOverrides = loadJSON('bl_finish_overrides', {});
+          proposalMeta = normalizeMeta(loadJSON('bl_proposal_meta', {}));
+        } else {
+          // Switched to a Google account: load its own cached local copy until Firestore snapshot arrives
+          proposalIds = loadJSON(userKey('proposal_ids'), []).filter(id => byId[id]);
+          detailSpecs = loadJSON(userKey('detailed_specs'), {});
+          finishOverrides = loadJSON(userKey('finish_overrides'), {});
+          proposalMeta = normalizeMeta(loadJSON(userKey('proposal_meta'), {}));
+        }
+      }
+
       cloudSyncState = user ? 'saved' : 'idle';
       renderAuthSlot();
       renderAdminBar();
@@ -1691,8 +1725,9 @@
     window.BL_CLOUD.onWorkspaceChange((data, info) => {
       if (!cloudUser) return;
       if (!info.exists && info.firstLoad) {
-        // First time this user signs in: migrate any existing local draft up to Firestore!
-        const hasLocal = proposalIds.length > 0 || Object.keys(detailSpecs).length > 0 || Object.keys(finishOverrides).length > 0;
+        // Brand-new Google account: save clean defaults (with Supplier/Address preset) if any local data exists
+        const hasLocal = proposalIds.length > 0 || Object.keys(detailSpecs).length > 0 || Object.keys(finishOverrides).length > 0
+          || Boolean((proposalMeta.contact || '').trim() || (proposalMeta.tel || '').trim());
         if (hasLocal) {
           scheduleCloudSave();
         }
@@ -1705,20 +1740,11 @@
         proposalIds = Array.isArray(data.proposalIds) ? data.proposalIds.filter(id => byId[id]) : [];
         detailSpecs = (data.detailSpecs && typeof data.detailSpecs === 'object') ? Object.assign({}, data.detailSpecs) : {};
         finishOverrides = (data.finishOverrides && typeof data.finishOverrides === 'object') ? Object.assign({}, data.finishOverrides) : {};
-        if (data.meta && typeof data.meta === 'object') {
-          proposalMeta = Object.assign({
-            contact: 'Charles Chow',
-            tel: '95793732',
-            origin: '',
-            supplier: 'VSC Building Products Co. Ltd',
-            address: '41 Lockhart Road, East Town Building, Wan Chai',
-            fax: 'N/A',
-          }, data.meta);
-        }
-        saveJSON('bl_proposal_ids', proposalIds);
-        saveJSON('bl_detailed_specs', detailSpecs);
-        saveJSON('bl_finish_overrides', finishOverrides);
-        saveJSON('bl_proposal_meta', proposalMeta);
+        proposalMeta = normalizeMeta(data.meta && typeof data.meta === 'object' ? data.meta : {});
+        saveJSON(userKey('proposal_ids'), proposalIds);
+        saveJSON(userKey('detailed_specs'), detailSpecs);
+        saveJSON(userKey('finish_overrides'), finishOverrides);
+        saveJSON(userKey('proposal_meta'), proposalMeta);
         suppressCloudWrite = false;
         cloudSyncState = 'saved';
         renderNav(parseHash().parts[0], parseHash().parts[1]);
