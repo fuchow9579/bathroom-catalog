@@ -66,6 +66,7 @@
     pptx.title = 'Finish & Material Specifications';
     pptx.author = meta.contact || 'Bathroom Library';
 
+    const companyLogo = await loadImageAsDataUrl('assets/company-logo.jpg');
     const logoCache = {};
     const getLogo = async (brand) => {
       const key = String(brand || '').toLowerCase();
@@ -97,7 +98,7 @@
     const W_RIGHT = 3.65;           // 3.65"
     const W_TOTAL = W_LEFT + W_RIGHT; // 7.00"
 
-    // Row heights (total upper table height = 5.42", ending at Y=6.84"; drawing box = 3.35", ending at Y=10.19")
+    // Row heights (total upper table height = 5.53", ending at Y=6.95"; drawing box = 3.30", ending at Y=10.25")
     const rowH = [
       0.42, // R0 DESCRIPTION
       0.27, // R1 ITEM CODE
@@ -120,6 +121,12 @@
       if (onProgress) onProgress(i + 1, items.length, p.code);
       const slide = pptx.addSlide();
       slide.background = { color: 'FFFFFF' };
+
+      // 0. Company Logo (top left — VSC 万顺昌)
+      if (companyLogo) {
+        const cbox = fitBox(companyLogo.w, companyLogo.h, 0.25, 0.12, 1.00, 1.08);
+        slide.addImage({ data: companyLogo.data, x: cbox.x, y: cbox.y, w: cbox.w, h: cbox.h });
+      }
 
       // 1. Brand Logo (top right)
       const logo = await getLogo(p.brand);
