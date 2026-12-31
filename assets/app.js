@@ -1453,34 +1453,8 @@
           </div>`}
 
       <section class="proposal-card">
-        <h2>1. Search &amp; add products</h2>
-        <div class="proposal-search">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-          <input type="search" id="proposal-search-input" value="${esc(proposalSearch)}" placeholder="Type model code or name (e.g. CW7, L4724E, NEOREST)…" autocomplete="off" aria-label="Search products to add to proposal">
-        </div>
-        <div class="proposal-results" id="proposal-results">
-          ${terms.length
-            ? (matches.length
-                ? matches.map(p => {
-                    const isIn = inProposal(p.id);
-                    const img = photoOf(p);
-                    return `<div class="proposal-hit">
-                      <a href="#/p/${p.id}" class="proposal-hit__thumb">${img ? `<img src="${esc(img)}" alt="${esc(p.code)}">` : ''}</a>
-                      <div class="proposal-hit__info">
-                        <div class="proposal-hit__code">${esc(p.brand)} · <strong>${esc(p.code)}</strong></div>
-                        <div class="proposal-hit__name">${esc(p.name)}</div>
-                      </div>
-                      <button type="button" class="img-btn ${isIn ? 'img-btn--added' : ''}" data-quick-add="${esc(p.id)}">${isIn ? 'Added ✓' : '+ Add'}</button>
-                    </div>`;
-                  }).join('')
-                : `<p class="muted" style="font-size:13.5px;margin:12px 0 0">No products match “${esc(proposalSearch)}”.</p>`)
-            : `<p class="muted" style="font-size:13.5px;margin:10px 0 0">Try typing <strong>CW7</strong> or <strong>L4724E</strong> to quickly add models to your proposal.</p>`}
-        </div>
-      </section>
-
-      <section class="proposal-card">
         <div class="proposal-card__head">
-          <h2>2. Contact &amp; PowerPoint details</h2>
+          <h2>1. Contact &amp; PowerPoint details</h2>
           <span class="spec-saved" id="meta-sync-status">${cloudUser ? `Synced to cloud · ${esc(cloudUser.email || '')}` : 'Local only · Sign in with Google to sync across devices'}</span>
         </div>
         <div class="proposal-meta-grid">
@@ -1510,6 +1484,32 @@
             </label>
           </div>
         </details>
+      </section>
+
+      <section class="proposal-card">
+        <h2>2. Search &amp; add products</h2>
+        <div class="proposal-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input type="search" id="proposal-search-input" value="${esc(proposalSearch)}" placeholder="Type model code or name (e.g. CW7, L4724E, NEOREST)…" autocomplete="off" aria-label="Search products to add to proposal">
+        </div>
+        <div class="proposal-results" id="proposal-results">
+          ${terms.length
+            ? (matches.length
+                ? matches.map(p => {
+                    const isIn = inProposal(p.id);
+                    const img = photoOf(p);
+                    return `<div class="proposal-hit">
+                      <a href="#/p/${p.id}" class="proposal-hit__thumb">${img ? `<img src="${esc(img)}" alt="${esc(p.code)}">` : ''}</a>
+                      <div class="proposal-hit__info">
+                        <div class="proposal-hit__code">${esc(p.brand)} · <strong>${esc(p.code)}</strong></div>
+                        <div class="proposal-hit__name">${esc(p.name)}</div>
+                      </div>
+                      <button type="button" class="img-btn ${isIn ? 'img-btn--added' : ''}" data-quick-add="${esc(p.id)}">${isIn ? 'Added ✓' : '+ Add'}</button>
+                    </div>`;
+                  }).join('')
+                : `<p class="muted" style="font-size:13.5px;margin:12px 0 0">No products match “${esc(proposalSearch)}”.</p>`)
+            : `<p class="muted" style="font-size:13.5px;margin:10px 0 0">Try typing <strong>CW7</strong> or <strong>L4724E</strong> to quickly add models to your proposal.</p>`}
+        </div>
       </section>
 
       <section class="proposal-list-section">
