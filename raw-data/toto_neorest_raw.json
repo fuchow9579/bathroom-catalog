@@ -1,0 +1,232 @@
+[
+ {
+  "code": "CS903KVF",
+  "name": "NEOREST NX Actilight",
+  "series": "NEOREST NX",
+  "page": 8,
+  "installation": "Floor Standing",
+  "specs": [
+   "Smart Toilet (Integrated)",
+   "Size: 800 x 468 x 565mm",
+   "Tornado Flush (3L/3.8L)",
+   "S-Trap, 305mm Rough-In",
+   "Colour: Nickel",
+   "External sensor"
+  ],
+  "image": "neo_CS903KVF.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "CS911VT/TCF87320GHK#NW1",
+  "name": "NEOREST LS (Nickel)",
+  "series": "NEOREST LS",
+  "page": 10,
+  "installation": "Floor Standing",
+  "variants": [
+   "CS911VT/TCF87320GHK#NW1 (Nickel)",
+   "CS911VT/TCF87220GHK#NW1 (Black)",
+   "CS911VT/TCF87120GHK#NW1 (Silver)"
+  ],
+  "specs": [
+   "Smart Toilet (Integrated)",
+   "Size: 725 x 411 x 497mm",
+   "Tornado Flush (3L/3.8L)",
+   "S-Trap, 305mm Rough-In",
+   "(P-Trap 120-130mm Rough-In, 3L/4.5L Also Available)",
+   "Colours: Nickel / Black / Silver"
+  ],
+  "image": "neo_CS911VT_TCF87320GHK_NW1.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "CS921VT/TCF83410GHK#NW1",
+  "name": "NEOREST RS",
+  "series": "NEOREST RS",
+  "page": 11,
+  "installation": "Floor Standing",
+  "variants": [
+   "CS921VT/TCF83410GHK#NW1 (S-Trap)",
+   "CS921PVT/TCF83410GHK#NW1 (P-Trap)"
+  ],
+  "specs": [
+   "Smart Toilet (Integrated)",
+   "Size: 690 x 386 x 515mm",
+   "Tornado Flush (3L/3.8L)",
+   "S-Trap, 305mm Rough-In",
+   "(CS921PVT: P-Trap 120-155mm Rough-In, 3L/4.5L)",
+   "Colour: White"
+  ],
+  "image": "neo_CS921VT_TCF83410GHK_NW1.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "CS921VT/TCF85510GHK#NW1",
+  "name": "NEOREST AS",
+  "series": "NEOREST AS",
+  "page": 12,
+  "installation": "Floor Standing",
+  "variants": [
+   "CS921VT/TCF85510GHK#NW1 (S-Trap)",
+   "CS921PVT/TCF85510GHK#NW1 (P-Trap)"
+  ],
+  "specs": [
+   "Smart Toilet (Integrated)",
+   "Size: 692 x 386 x 512mm",
+   "Tornado Flush (3L/3.8L)",
+   "S-Trap, 305mm Rough-In",
+   "(CS921PVT: P-Trap 120-155mm Rough-In, 3L/4.5L)",
+   "Colour: Silver",
+   "External sensor"
+  ],
+  "image": "neo_CS921VT_TCF85510GHK_NW1.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "CW927PZT/TCF95380GHK#NW1",
+  "name": "NEOREST WX",
+  "series": "NEOREST WX",
+  "page": 13,
+  "installation": "Wall Hung",
+  "specs": [
+   "Smart Toilet (Wall Hung)",
+   "Size: 675 x 449 x 447mm",
+   "Tornado Flush (3L/4.5L)",
+   "P-Trap, 220mm Rough-In",
+   "Colour: Silver",
+   "External sensor"
+  ],
+  "image": "neo_CW927PZT_TCF95380GHK_NW1.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "CW542EB/TCF802C2Z",
+  "name": "WASHLET+ RW",
+  "series": "WASHLET+ RW",
+  "page": 21,
+  "installation": "Wall Hung",
+  "specs": [
+   "WASHLET+ Toilet Set (D-Shape Wall Hung)",
+   "Size: 589 x 391 x 435mm",
+   "Tornado Flush (3L/4.5L)",
+   "P-Trap, 220mm Rough-In",
+   "Concealed cables & water hose"
+  ],
+  "image": "neo_CW542EB_TCF802C2Z.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "CW522EB/TCF804C2Z",
+  "name": "WASHLET+ SW",
+  "series": "WASHLET+ SW",
+  "page": 21,
+  "installation": "Wall Hung",
+  "specs": [
+   "WASHLET+ Toilet Set (Square Wall Hung)",
+   "Size: 580 x 380 x 443mm",
+   "Tornado Flush (3L/4.5L)",
+   "P-Trap, 220mm Rough-In",
+   "Concealed cables & water hose"
+  ],
+  "image": "neo_CW522EB_TCF804C2Z.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "CW766PEB/SW766HK+TCF34570GAA",
+  "name": "WASHLET Toilet Set (with Remote)",
+  "series": "WASHLET Set",
+  "page": 23,
+  "installation": "Close Coupled",
+  "specs": [
+   "Close Coupled Toilet + WASHLET (D-Shape)",
+   "Size: 724 x 408 x 777mm",
+   "Tornado Flush (3L/6L)",
+   "P-Trap, 180mm Rough-In",
+   "Remote control"
+  ],
+  "image": "neo_CW766PEB_SW766HK_TCF34570GAA.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "CW766PEB/SW766HK+TCF33370GAA",
+  "name": "WASHLET Toilet Set",
+  "series": "WASHLET Set",
+  "page": 23,
+  "installation": "Close Coupled",
+  "specs": [
+   "Close Coupled Toilet + WASHLET (D-Shape)",
+   "Size: 724 x 408 x 777mm",
+   "Tornado Flush (3L/6L)",
+   "P-Trap, 180mm Rough-In"
+  ],
+  "image": "neo_CW766PEB_SW766HK_TCF33370GAA.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "TCF4731A",
+  "name": "WASHLET Electronic Bidet Seat",
+  "series": "WASHLET Seat",
+  "page": 17,
+  "kind": "seat",
+  "specs": [
+   "Electronic Bidet Seat",
+   "Elongated",
+   "Remote control"
+  ],
+  "image": "neo_TCF4731A.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "TCF791HK",
+  "name": "WASHLET Electronic Bidet Seat",
+  "series": "WASHLET Seat",
+  "page": 17,
+  "kind": "seat",
+  "specs": [
+   "Electronic Bidet Seat",
+   "Elongated",
+   "Remote control"
+  ],
+  "image": "neo_TCF791HK.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "TCF34320GAA",
+  "name": "WASHLET Electronic Bidet Seat",
+  "series": "WASHLET Seat",
+  "page": 17,
+  "kind": "seat",
+  "specs": [
+   "Electronic Bidet Seat",
+   "D-Shape",
+   "Remote control"
+  ],
+  "image": "neo_TCF34320GAA.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "TCF23410AAA",
+  "name": "WASHLET Electronic Bidet Seat",
+  "series": "WASHLET Seat",
+  "page": 17,
+  "kind": "seat",
+  "specs": [
+   "Electronic Bidet Seat",
+   "Elongated"
+  ],
+  "image": "neo_TCF23410AAA.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ },
+ {
+  "code": "TCF33320GAA",
+  "name": "WASHLET Electronic Bidet Seat",
+  "series": "WASHLET Seat",
+  "page": 17,
+  "kind": "seat",
+  "specs": [
+   "Electronic Bidet Seat",
+   "D-Shape"
+  ],
+  "image": "neo_TCF33320GAA.jpg",
+  "source": "NEOREST & WASHLET Brochure"
+ }
+]

@@ -1,0 +1,750 @@
+/* Bathroom Collection — catalogue front-end (vanilla JS, hash routing, works from file:// and any static host) */
+(() => {
+  'use strict';
+  const C = window.CATALOG;
+  const P = C.products;
+  const byId = Object.fromEntries(P.map(p => [p.id, p]));
+  const app = document.getElementById('app');
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const catBySlug = Object.fromEntries(C.categories.map(c => [c.id, c]));
+  const brandBySlug = Object.fromEntries(C.brands.map(b => [b.id, b]));
+  // sessionStorage can throw in sandboxed viewers (e.g. embedded previews) — fall back to memory
+  const store = (() => { try { sessionStorage.setItem('_t', '1'); sessionStorage.removeItem('_t'); return sessionStorage; } catch { const m = {}; return { getItem: k => m[k] ?? null, setItem: (k, v) => { m[k] = v; }, removeItem: k => { delete m[k]; } }; } })();
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  // Facets shown below the Brand -> Series tree (collapsible accordions)
+  const FACETS = ['Installation', 'Bowl Shape', 'Flush Type', 'Trap', 'Rough-In', 'Flush Volume', 'Width', 'Material', 'Glaze', 'WASHLET Ready'];
+
+  /* ---------- custom image overrides (IndexedDB, works offline & handles large photos) ---------- */
+  const imgOverrides = {}; // key: "photo:<id>" or "drawing:<id>" -> data URL
+  const DB_NAME = 'bathroom_collection_images_v1';
+  const STORE_NAME = 'overrides';
+  let idbPromise = null;
+  function openDB() {
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise(resolve => {
+      try {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    return idbPromise;
+  }
+  async function loadAllOverrides() {
+    const db = await openDB();
+    if (!db) return;
+    await new Promise(resolve => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const st = tx.objectStore(STORE_NAME);
+        const cur = st.openCursor();
+        cur.onsuccess = e => {
+          const c = e.target.result;
+          if (c) { imgOverrides[c.key] = c.value; c.continue(); }
+          else resolve();
+        };
+        cur.onerror = () => resolve();
+      } catch { resolve(); }
+    });
+  }
+  async function saveOverride(key, dataUrl) {
+    imgOverrides[key] = dataUrl;
+    const db = await openDB();
+    if (!db) return;
+    await new Promise(resolve => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(dataUrl, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch { resolve(); }
+    });
+  }
+  async function deleteOverride(key) {
+    delete imgOverrides[key];
+    const db = await openDB();
+    if (!db) return;
+    await new Promise(resolve => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch { resolve(); }
+    });
+  }
+  const photoOf = p => imgOverrides['photo:' + p.id] || p.image;
+  const drawingOf = p => imgOverrides['drawing:' + p.id] || p.drawing;
+
+  function fileToDataUrl(file, maxPx = 1400, quality = 0.86) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read file'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Invalid image file'));
+        img.onload = () => {
+          let w = img.naturalWidth, h = img.naturalHeight;
+          const scale = Math.min(1, maxPx / Math.max(w, h));
+          w = Math.max(1, Math.round(w * scale));
+          h = Math.max(1, Math.round(h * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    let el = document.getElementById('toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'toast';
+      el.className = 'toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add('is-show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('is-show'), 2800);
+  }
+
+  /* ---------- UI state (persisted across re-renders) ---------- */
+  let keepScroll = false;
+  let drawerOpen = false;
+  const expandedBrands = new Set();     // e.g. "TOTO"
+  const expandedGroups = new Set();     // e.g. "TOTO::NEOREST"
+  const openFacets = new Set(['Installation', 'Bowl Shape', 'Flush Type', 'Width']); // secondary open by default
+  let brandFilterText = '';
+
+  /* ---------- routing ---------- */
+  function parseHash() {
+    const h = location.hash.replace(/^#/, '') || '/';
+    const [path, qs] = h.split('?');
+    return { parts: path.split('/').filter(Boolean).map(decodeURIComponent), q: new URLSearchParams(qs || '') };
+  }
+  function go(path, q) {
+    const s = q && [...q.keys()].length ? `?${q.toString()}` : '';
+    location.hash = `${path}${s}`;
+  }
+
+  function render() {
+    const { parts, q } = parseHash();
+    const [a, b] = parts;
+    let title = 'Bathroom Collection';
+    if (!a) { renderHome(); }
+    else if (a === 'c' && catBySlug[b]) { renderCategory(catBySlug[b], q); title = `${catBySlug[b].name} — ${title}`; }
+    else if (a === 'brand' && brandBySlug[b]) { renderBrand(brandBySlug[b], q); title = `${brandBySlug[b].name} — ${title}`; }
+    else if (a === 'search') { renderSearch(q); title = `Search — ${title}`; }
+    else if (a === 'p' && byId[b]) { renderProduct(byId[b]); title = `${byId[b].brand} ${byId[b].code} — ${title}`; }
+    else { app.innerHTML = `<div class="wrap empty"><b>Page not found</b><a href="#/">Back to catalogue</a></div>`; }
+    document.title = title;
+    renderNav(a, b);
+    if (a !== 'search') $('#search-input').value = '';
+  }
+
+  function renderNav(a, b) {
+    $('#mainnav').innerHTML = C.categories.map(c =>
+      `<a id="nav-${c.id}" href="#/c/${c.id}" class="${a === 'c' && b === c.id ? 'is-active' : ''}">${esc(c.name)}</a>`).join('') +
+      `<a id="nav-brands" href="#/" data-scroll="brands" class="${a === 'brand' ? 'is-active' : ''}">Brands</a>`;
+  }
+
+  /* ---------- shared pieces ---------- */
+  const keySpec = p => p.attrs.Size || [p.attrs['Flush Volume'], p.attrs['Trap'] && `${p.attrs.Trap} ${p.attrs['Rough-In'] || ''}`].filter(Boolean).join(' · ') || p.attrs['Installation'] || '';
+
+  function card(p) {
+    const src = photoOf(p);
+    const seriesLabel = p.seriesGroup && p.seriesGroup !== p.series
+      ? `${p.seriesGroup} · ${p.series}`
+      : p.series;
+    const series = seriesLabel ? ` · <em>${esc(seriesLabel)}</em>` : '';
+    return `<a class="card" href="#/p/${p.id}" id="card-${p.id}">
+      <div class="card__img">${src ? `<img loading="lazy" src="${esc(src)}" alt="${esc(p.brand + ' ' + p.code)}">` : ''}</div>
+      <div class="card__meta">
+        <span class="card__eyebrow">${esc(p.brand)}${series}</span>
+        <span class="card__code">${esc(p.code)}</span>
+        <span class="card__name">${esc(p.name)}</span>
+        <span class="card__spec">${esc(keySpec(p))}</span>
+      </div></a>`;
+  }
+  const grid = items => `<div class="grid">${items.map(card).join('')}</div>`;
+
+  const typeOrder = (cat, t) => { const c = C.categories.find(x => x.name === cat); return c ? c.types.findIndex(x => x.name === t) : 99; };
+  const sortItems = (items, sortMode = 'default') => items.slice().sort((x, y) => {
+    if (sortMode === 'model') return x.code.localeCompare(y.code);
+    if (sortMode === 'brand') return x.brand.localeCompare(y.brand) || x.code.localeCompare(y.code);
+    return (x.seriesGroup || '~').localeCompare(y.seriesGroup || '~') || (x.series || '~').localeCompare(y.series || '~') || 0;
+  });
+
+  function grouped(items, outer, inner, blurbs = {}, sortMode = 'default') {
+    const groups = new Map();
+    items.forEach(p => { const k = outer(p); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); });
+    return [...groups.entries()].map(([k, arr]) => {
+      const subs = new Map();
+      arr.forEach(p => { const s = inner(p); if (!subs.has(s)) subs.set(s, []); subs.get(s).push(p); });
+      const multi = subs.size > 1 || inner === brandOf;
+      return `<section class="group" id="group-${slug(k)}">
+        <div class="group__head"><h2>${esc(k)}</h2><span class="n">${plural(arr.length, 'product')}</span>${blurbs[k] ? `<p>${esc(blurbs[k])}</p>` : ''}</div>
+        ${[...subs.entries()].map(([s, list]) => `<div class="subgroup">${multi ? `<div class="subgroup__head">${esc(s)}</div>` : ''}${grid(sortItems(list, sortMode))}</div>`).join('')}
+      </section>`;
+    }).join('');
+  }
+  const brandOf = p => p.brand;
+
+  /* ---------- home ---------- */
+  function renderHome() {
+    const pick = { 'toilets': 'toto-cw920hk-sw920hk', 'basins': 'toto-lw1617cwh', 'bathtubs': 'toto-pjy1814hpwe-gw' };
+    app.innerHTML = `<div class="wrap">
+      <section class="hero">
+        <h1>Bathroom Collection</h1>
+        <p>Toilets, basins and bathtubs from leading brands — organised by type, brand and series, with full specifications.</p>
+        <div class="hero__stats"><span><b>${P.length}</b>Products</span><span><b>${C.brands.length}</b>${C.brands.length === 1 ? 'Brand' : 'Brands'}</span><span><b>${C.categories.length}</b>Categories</span></div>
+      </section>
+      <div class="cat-grid">
+        ${C.categories.map(c => {
+          const n = P.filter(p => p.category === c.name).length;
+          const img = (byId[pick[c.id]] && photoOf(byId[pick[c.id]])) || (P.find(p => p.category === c.name) && photoOf(P.find(p => p.category === c.name)));
+          return `<article class="cat-card" id="cat-${c.id}">
+            <h3><a class="cat-card__link" href="#/c/${c.id}">${esc(c.name)}</a></h3><span class="count">${plural(n, 'product')}</span>
+            <ul>${c.types.map(t => `<li><a href="#/c/${c.id}?type=${t.id}">${esc(t.name)}</a></li>`).join('')}</ul>
+            <div class="cat-card__img"><img src="${esc(img)}" alt=""></div></article>`;
+        }).join('')}
+      </div>
+      <div class="section-head" id="brands"><h2>Brands</h2><span class="muted" style="font-size:13px">${plural(C.brands.length, 'brand')}</span></div>
+      <div class="brand-grid">
+        ${C.brands.map(b => `<a class="brand-card" id="brand-${b.id}" href="#/brand/${b.id}">
+            <span class="brand-card__name">${esc(b.name)}</span><p>${esc(b.blurb)}</p>
+            <div class="brand-card__cats">${C.categories.map(c => {
+              const cn = P.filter(p => p.brand === b.name && p.category === c.name).length;
+              return cn ? `<span>${esc(c.name)} ${cn}</span>` : '';
+            }).join('')}</div>
+            <span class="count">${plural(P.filter(p => p.brand === b.name).length, 'product')}</span></a>`).join('')}
+        <div class="brand-card is-soon">More brands coming soon</div>
+      </div>
+    </div>`;
+    if (store.getItem('scrollBrands')) { store.removeItem('scrollBrands'); $('#brands').scrollIntoView(); }
+    else window.scrollTo(0, 0);
+  }
+
+  /* ---------- filtering ---------- */
+  const getSet = (q, k) => new Set((q.get('f.' + k) || '').split('|').filter(Boolean));
+  function setSet(q, k, set) {
+    set.size ? q.set('f.' + k, [...set].join('|')) : q.delete('f.' + k);
+  }
+
+  function applyFilters(items, q) {
+    const selB = getSet(q, 'Brand');
+    const selG = getSet(q, 'SeriesGroup');
+    const selS = getSet(q, 'Series');
+    return items.filter(p => {
+      // Brand filter (OR within Brand)
+      if (selB.size && !selB.has(p.brand)) return false;
+      // Series hierarchy filter (OR across selected SeriesGroup + specific Series)
+      if (selG.size || selS.size) {
+        const matchG = p.seriesGroup && selG.has(p.seriesGroup);
+        const matchS = p.series && selS.has(p.series);
+        if (!matchG && !matchS) return false;
+      }
+      for (const [k, v] of q.entries()) {
+        if (!k.startsWith('f.')) continue;
+        const key = k.slice(2);
+        if (key === 'Brand' || key === 'SeriesGroup' || key === 'Series') continue;
+        const vals = v.split('|');
+        if (!vals.includes(p.attrs[key])) return false;
+      }
+      return true;
+    });
+  }
+
+  function brandSeriesTreeHtml(base, q, hideBrandLevel = false) {
+    const selB = getSet(q, 'Brand');
+    const selG = getSet(q, 'SeriesGroup');
+    const selS = getSet(q, 'Series');
+    // Scope counts excluding brand/series filters
+    const qOther = new URLSearchParams(q);
+    qOther.delete('f.Brand'); qOther.delete('f.SeriesGroup'); qOther.delete('f.Series');
+    const scope = applyFilters(base, qOther);
+
+    // Build tree: Brand -> SeriesGroup -> [sub-series]
+    const tree = new Map();
+    base.forEach(p => {
+      if (!tree.has(p.brand)) tree.set(p.brand, new Map());
+      if (p.seriesGroup) {
+        const gm = tree.get(p.brand);
+        if (!gm.has(p.seriesGroup)) gm.set(p.seriesGroup, new Set());
+        if (p.series && p.series !== p.seriesGroup) gm.get(p.seriesGroup).add(p.series);
+      }
+    });
+
+    const brands = [...tree.keys()].sort();
+    // Auto-expand when single brand or when brand/series is active
+    if (brands.length === 1) expandedBrands.add(brands[0]);
+    selB.forEach(b => expandedBrands.add(b));
+    base.forEach(p => {
+      if (p.seriesGroup && (selG.has(p.seriesGroup) || (p.series && selS.has(p.series)))) {
+        expandedBrands.add(p.brand);
+        if (selS.has(p.series) && p.series !== p.seriesGroup) expandedGroups.add(`${p.brand}::${p.seriesGroup}`);
+      }
+    });
+
+    const activeCount = selB.size + selG.size + selS.size;
+    const showQuickSearch = !hideBrandLevel && brands.length >= 5;
+    const heading = hideBrandLevel ? 'Series' : 'Brand & Series';
+
+    const renderGroups = (brand, gm) => {
+      const groups = [...gm.keys()].sort();
+      if (!groups.length) return `<p class="tree__empty">No named series</p>`;
+      return groups.map(g => {
+        const subs = [...gm.get(g)].sort();
+        const gKey = `${brand}::${g}`;
+        const gCount = scope.filter(p => p.brand === brand && p.seriesGroup === g).length;
+        const gChecked = selG.has(g);
+        const anySubChecked = subs.some(s => selS.has(s));
+        const isOpen = expandedGroups.has(gKey);
+        if (!subs.length) {
+          return `<div class="tree__row tree__row--group">
+            <span class="tree__spacer"></span>
+            <label><input type="checkbox" data-tree="group" data-brand="${esc(brand)}" value="${esc(g)}" ${gChecked ? 'checked' : ''}><span>${esc(g)}</span><span class="n">${gCount}</span></label>
+          </div>`;
+        }
+        return `<div class="tree__node ${isOpen ? 'is-open' : ''}">
+          <div class="tree__row tree__row--group">
+            <button type="button" class="tree__toggle" data-toggle-group="${esc(gKey)}" aria-expanded="${isOpen}" aria-label="Toggle ${esc(g)} series">${isOpen ? '−' : '+'}</button>
+            <label><input type="checkbox" data-tree="group" data-brand="${esc(brand)}" value="${esc(g)}" data-indet="${!gChecked && anySubChecked ? '1' : ''}" ${gChecked ? 'checked' : ''}><span>${esc(g)}</span><span class="n">${gCount}</span></label>
+          </div>
+          <div class="tree__children">
+            ${subs.map(s => {
+              const sCount = scope.filter(p => p.brand === brand && p.series === s).length;
+              const sChecked = selS.has(s);
+              return `<div class="tree__row tree__row--sub">
+                <label><input type="checkbox" data-tree="series" data-group="${esc(g)}" value="${esc(s)}" ${sChecked ? 'checked' : ''}><span>${esc(s)}</span><span class="n">${sCount}</span></label>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+      }).join('');
+    };
+
+    const filteredBrands = brandFilterText
+      ? brands.filter(b => b.toLowerCase().includes(brandFilterText.toLowerCase()) || [...tree.get(b).keys()].some(g => g.toLowerCase().includes(brandFilterText.toLowerCase())))
+      : brands;
+
+    const innerHtml = hideBrandLevel
+      ? (brands.length ? renderGroups(brands[0], tree.get(brands[0])) : '<p class="tree__empty">No series in this view</p>')
+      : filteredBrands.map(brand => {
+          const gm = tree.get(brand);
+          const bCount = scope.filter(p => p.brand === brand).length;
+          const bChecked = selB.has(brand);
+          const hasGroups = gm.size > 0;
+          const isOpen = expandedBrands.has(brand);
+          return `<div class="tree__brand ${isOpen ? 'is-open' : ''}">
+            <div class="tree__row tree__row--brand">
+              ${hasGroups ? `<button type="button" class="tree__toggle" data-toggle-brand="${esc(brand)}" aria-expanded="${isOpen}" aria-label="Toggle ${esc(brand)}">${isOpen ? '−' : '+'}</button>` : '<span class="tree__spacer"></span>'}
+              <label><input type="checkbox" data-tree="brand" value="${esc(brand)}" ${bChecked ? 'checked' : ''}><strong>${esc(brand)}</strong><span class="n">${bCount}</span></label>
+            </div>
+            ${hasGroups ? `<div class="tree__children">${renderGroups(brand, gm)}</div>` : ''}
+          </div>`;
+        }).join('');
+
+    if (hideBrandLevel && !tree.get(brands[0])?.size) return '';
+
+    return `<details class="facet facet--tree" open>
+      <summary><span>${heading}</span>${activeCount ? `<span class="facet__badge">${activeCount}</span>` : ''}</summary>
+      <div class="facet__body">
+        ${showQuickSearch ? `<input type="search" class="tree__search" id="tree-search" placeholder="Filter brands…" value="${esc(brandFilterText)}" aria-label="Filter brands">` : ''}
+        <div class="tree">${innerHtml || '<p class="tree__empty">No match</p>'}</div>
+      </div>
+    </details>`;
+  }
+
+  function facetsHtml(base, q, keys, opts = {}) {
+    const treeHtml = brandSeriesTreeHtml(base, q, opts.hideBrandLevel);
+    const blocks = keys.map(key => {
+      const values = [...new Set(base.map(p => p.attrs[key]).filter(Boolean))].sort();
+      if (values.length < 2 && !q.has('f.' + key)) return '';
+      const sel = getSet(q, key);
+      const q2 = new URLSearchParams(q); q2.delete('f.' + key);
+      const scope = applyFilters(base, q2);
+      const isOpen = openFacets.has(key) || sel.size > 0;
+      return `<details class="facet" data-facet="${esc(key)}" ${isOpen ? 'open' : ''}>
+        <summary><span>${esc(key)}</span>${sel.size ? `<span class="facet__badge">${sel.size}</span>` : ''}</summary>
+        <div class="facet__body">${values.map(v => {
+          const n = scope.filter(p => p.attrs[key] === v).length;
+          return `<label><input type="checkbox" data-key="${esc(key)}" value="${esc(v)}" ${sel.has(v) ? 'checked' : ''}><span>${esc(v)}</span><span class="n">${n}</span></label>`;
+        }).join('')}</div>
+      </details>`;
+    }).join('');
+    return treeHtml + blocks;
+  }
+
+  function activeChipsHtml(q) {
+    const chips = [];
+    for (const [k, v] of q.entries()) {
+      if (!k.startsWith('f.')) continue;
+      const key = k.slice(2);
+      const label = key === 'SeriesGroup' ? 'Series' : key === 'Series' ? 'Sub-series' : key;
+      v.split('|').filter(Boolean).forEach(val => {
+        chips.push(`<button type="button" class="active-chip" data-rm-key="${esc(key)}" data-rm-val="${esc(val)}"><span class="muted">${esc(label)}:</span> ${esc(val)} <span aria-hidden="true">×</span></button>`);
+      });
+    }
+    return chips.length ? `<div class="active-chips">${chips.join('')}<button type="button" class="active-chip active-chip--clear" id="chips-clear">Clear all</button></div>` : '';
+  }
+
+  function bindFilters(path, q) {
+    // Indeterminate checkbox visual state for parent series when only sub-series are checked
+    app.querySelectorAll('input[data-indet="1"]').forEach(el => { el.indeterminate = true; });
+
+    // Toggle Brand / Series expand/collapse without reloading hash
+    app.querySelectorAll('[data-toggle-brand]').forEach(btn => btn.addEventListener('click', () => {
+      const b = btn.dataset.toggleBrand;
+      const node = btn.closest('.tree__brand');
+      if (expandedBrands.has(b)) { expandedBrands.delete(b); node.classList.remove('is-open'); btn.textContent = '+'; btn.setAttribute('aria-expanded', 'false'); }
+      else { expandedBrands.add(b); node.classList.add('is-open'); btn.textContent = '−'; btn.setAttribute('aria-expanded', 'true'); }
+    }));
+    app.querySelectorAll('[data-toggle-group]').forEach(btn => btn.addEventListener('click', () => {
+      const g = btn.dataset.toggleGroup;
+      const node = btn.closest('.tree__node');
+      if (expandedGroups.has(g)) { expandedGroups.delete(g); node.classList.remove('is-open'); btn.textContent = '+'; btn.setAttribute('aria-expanded', 'false'); }
+      else { expandedGroups.add(g); node.classList.add('is-open'); btn.textContent = '−'; btn.setAttribute('aria-expanded', 'true'); }
+    }));
+
+    // Persist accordion open/close state
+    app.querySelectorAll('details.facet[data-facet]').forEach(det => det.addEventListener('toggle', () => {
+      if (det.open) openFacets.add(det.dataset.facet);
+      else openFacets.delete(det.dataset.facet);
+    }));
+
+    // Brand quick-search
+    const ts = $('#tree-search');
+    if (ts) ts.addEventListener('input', () => {
+      brandFilterText = ts.value;
+      const pos = ts.selectionStart;
+      keepScroll = true;
+      render();
+      const ts2 = $('#tree-search');
+      if (ts2) { ts2.focus(); ts2.setSelectionRange(pos, pos); }
+    });
+
+    // Hierarchical tree checkboxes
+    app.querySelectorAll('input[data-tree]').forEach(inp => inp.addEventListener('change', () => {
+      const kind = inp.dataset.tree;
+      if (kind === 'brand') {
+        const sel = getSet(q, 'Brand');
+        inp.checked ? sel.add(inp.value) : sel.delete(inp.value);
+        setSet(q, 'Brand', sel);
+      } else if (kind === 'group') {
+        const selG = getSet(q, 'SeriesGroup');
+        const selS = getSet(q, 'Series');
+        if (inp.checked) {
+          selG.add(inp.value);
+          // remove individual sub-series under this group to keep filter clean
+          P.forEach(p => { if (p.seriesGroup === inp.value && p.series) selS.delete(p.series); });
+        } else {
+          selG.delete(inp.value);
+        }
+        setSet(q, 'SeriesGroup', selG);
+        setSet(q, 'Series', selS);
+      } else if (kind === 'series') {
+        const selG = getSet(q, 'SeriesGroup');
+        const selS = getSet(q, 'Series');
+        const parentG = inp.dataset.group;
+        if (inp.checked) {
+          selG.delete(parentG);
+          selS.add(inp.value);
+        } else {
+          selS.delete(inp.value);
+        }
+        setSet(q, 'SeriesGroup', selG);
+        setSet(q, 'Series', selS);
+      }
+      keepScroll = true; go(path, q);
+    }));
+
+    // Spec facet checkboxes
+    app.querySelectorAll('.facet input[data-key]').forEach(inp => inp.addEventListener('change', () => {
+      const key = inp.dataset.key;
+      const sel = getSet(q, key);
+      inp.checked ? sel.add(inp.value) : sel.delete(inp.value);
+      setSet(q, key, sel);
+      keepScroll = true; go(path, q);
+    }));
+
+    // Active chips remove
+    app.querySelectorAll('[data-rm-key]').forEach(btn => btn.addEventListener('click', () => {
+      const key = btn.dataset.rmKey;
+      const sel = getSet(q, key);
+      sel.delete(btn.dataset.rmVal);
+      setSet(q, key, sel);
+      keepScroll = true; go(path, q);
+    }));
+
+    const clearAll = () => {
+      [...q.keys()].filter(k => k.startsWith('f.')).forEach(k => q.delete(k));
+      keepScroll = true; go(path, q);
+    };
+    $('#filters-clear')?.addEventListener('click', clearAll);
+    $('#chips-clear')?.addEventListener('click', clearAll);
+
+    const fb = $('#btn-filters'), panel = $('#filters');
+    if (drawerOpen && panel) { panel.style.transition = 'none'; panel.classList.add('is-open'); requestAnimationFrame(() => { panel.style.transition = ''; }); }
+    fb && fb.addEventListener('click', () => { drawerOpen = panel.classList.toggle('is-open'); });
+    const fclose = $('#filters-close');
+    fclose && fclose.addEventListener('click', () => { drawerOpen = false; panel.classList.remove('is-open'); });
+
+    app.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => { q.set('group', b.dataset.group); keepScroll = true; go(path, q); }));
+    const sortSel = $('#sort-select');
+    sortSel && sortSel.addEventListener('change', () => {
+      sortSel.value === 'default' ? q.delete('sort') : q.set('sort', sortSel.value);
+      keepScroll = true; go(path, q);
+    });
+  }
+
+  function listingLayout({ path, q, base, facetKeys, bodyHtml, count, groupSeg, hideBrandLevel }) {
+    const nActive = [...q.entries()].filter(([k]) => k.startsWith('f.')).reduce((n, [, v]) => n + v.split('|').filter(Boolean).length, 0);
+    const active = nActive > 0;
+    const sortMode = q.get('sort') || 'default';
+    return `<div class="listing">
+      <aside class="filters" id="filters">
+        <div class="filters__head"><h2>Filter</h2><span>${active ? `<button class="filters__clear" id="filters-clear">Clear all</button>` : ''}<button class="filters__clear btn-close-mobile" id="filters-close" style="display:none;margin-left:16px">Done</button></span></div>
+        ${facetsHtml(base, q, facetKeys, { hideBrandLevel }) || '<p class="muted" style="font-size:13px">No filters for this selection.</p>'}
+      </aside>
+      <div class="results">
+        <div class="results__bar">
+          <span class="results__count">${plural(count, 'product')}</span>
+          <div class="results__tools">
+            <select id="sort-select" class="sort-select" aria-label="Sort products">
+              <option value="default" ${sortMode === 'default' ? 'selected' : ''}>Sort: Series</option>
+              <option value="brand" ${sortMode === 'brand' ? 'selected' : ''}>Sort: Brand A–Z</option>
+              <option value="model" ${sortMode === 'model' ? 'selected' : ''}>Sort: Model A–Z</option>
+            </select>
+            ${groupSeg || ''}
+            <button class="btn-filters" id="btn-filters">Filters${nActive ? ` · ${nActive}` : ''}</button>
+          </div>
+        </div>
+        ${activeChipsHtml(q)}
+        ${count ? bodyHtml : `<div class="empty"><b>No products match</b>Try removing a filter.</div>`}
+      </div>
+    </div>`;
+  }
+
+  /* ---------- category ---------- */
+  function renderCategory(cat, q) {
+    const path = `/c/${cat.id}`;
+    const all = P.filter(p => p.category === cat.name);
+    const typeSlug = q.get('type');
+    const type = cat.types.find(t => t.id === typeSlug);
+    const base = type ? all.filter(p => p.type === type.name) : all;
+    const items = applyFilters(base, q);
+    const groupBy = q.get('group') === 'brand' ? 'brand' : 'type';
+    const sortMode = q.get('sort') || 'default';
+    const blurbs = Object.fromEntries(cat.types.map(t => [t.name, t.blurb]));
+    const ordered = items.slice().sort((x, y) => typeOrder(cat.name, x.type) - typeOrder(cat.name, y.type));
+    const body = groupBy === 'type'
+      ? grouped(ordered, p => p.type, brandOf, blurbs, sortMode)
+      : grouped(ordered.slice().sort((x, y) => x.brand.localeCompare(y.brand)), brandOf, p => p.type, {}, sortMode);
+    const tq = t => { const n = new URLSearchParams(); if (t) n.set('type', t); if (q.get('group')) n.set('group', q.get('group')); const s = n.toString(); return `#${path}${s ? '?' + s : ''}`; };
+    const seg = `<div class="seg" role="group" aria-label="Group by"><button data-group="type" class="${groupBy === 'type' ? 'is-active' : ''}">By type</button><button data-group="brand" class="${groupBy === 'brand' ? 'is-active' : ''}">By brand</button></div>`;
+    app.innerHTML = `<div class="wrap">
+      <nav class="crumbs"><a href="#/">Home</a><span aria-hidden="true">/</span><a href="#${path}">${esc(cat.name)}</a>${type ? `<span aria-hidden="true">/</span><span>${esc(type.name)}</span>` : ''}</nav>
+      <div class="page-head"><div><h1>${esc(type ? `${type.name} ${cat.name === 'Toilets' && !/Seat|Toilet/.test(type.name) ? 'Toilets' : cat.name === 'Basins' ? 'Basins' : cat.name === 'Bathtubs' ? 'Bathtubs' : ''}`.trim() : cat.name)}</h1>
+        <p>${esc(type ? type.blurb : `Every ${cat.name.toLowerCase().replace(/s$/, '')} in the collection, organised by type, brand and series.`)}</p></div></div>
+      <div class="typetabs">
+        <a href="${tq('')}" class="${!type ? 'is-active' : ''}">All <small>${all.length}</small></a>
+        ${cat.types.map(t => `<a id="type-${t.id}" href="${tq(t.id)}" class="${type && type.id === t.id ? 'is-active' : ''}">${esc(t.name)} <small>${all.filter(p => p.type === t.name).length}</small></a>`).join('')}
+      </div>
+      ${listingLayout({ path, q, base, facetKeys: FACETS, bodyHtml: body, count: items.length, groupSeg: seg })}
+    </div>`;
+    bindFilters(path, q);
+  }
+
+  /* ---------- brand ---------- */
+  function renderBrand(brand, q) {
+    const path = `/brand/${brand.id}`;
+    const base = P.filter(p => p.brand === brand.name);
+    const sortMode = q.get('sort') || 'default';
+    const items = applyFilters(base, q).sort((x, y) =>
+      C.categories.findIndex(c => c.name === x.category) - C.categories.findIndex(c => c.name === y.category) || typeOrder(x.category, x.type) - typeOrder(y.category, y.type));
+    app.innerHTML = `<div class="wrap">
+      <nav class="crumbs"><a href="#/">Home</a><span aria-hidden="true">/</span><span>Brands</span><span aria-hidden="true">/</span><span>${esc(brand.name)}</span></nav>
+      <div class="page-head"><div><h1>${esc(brand.name)}</h1><p>${esc(brand.blurb)}</p></div></div>
+      <div class="typetabs">${C.categories.map(c => `<a href="#/c/${c.id}?f.Brand=${encodeURIComponent(brand.name)}">${esc(c.name)} <small>${base.filter(p => p.category === c.name).length}</small></a>`).join('')}</div>
+      ${listingLayout({ path, q, base, facetKeys: FACETS, bodyHtml: grouped(items, p => p.category, p => p.type, {}, sortMode), count: items.length, hideBrandLevel: true })}
+    </div>`;
+    bindFilters(path, q);
+  }
+
+  /* ---------- search ---------- */
+  function score(p, terms) {
+    const hay = [p.code, p.name, p.seriesGroup, p.series, p.type, p.category, p.brand, ...(p.specs || []), ...(p.variants || []), ...Object.values(p.attrs)].join(' ').toLowerCase();
+    let s = 0;
+    for (const t of terms) {
+      if (!hay.includes(t)) return 0;
+      s += p.code.toLowerCase().includes(t) ? 5 : 1;
+    }
+    return s;
+  }
+  function renderSearch(q) {
+    const term = (q.get('q') || '').trim();
+    const sortMode = q.get('sort') || 'default';
+    $('#search-input').value = term;
+    const terms = term.toLowerCase().split(/\s+/).filter(Boolean);
+    const base = terms.length ? P.map(p => [p, score(p, terms)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).map(x => x[0]) : [];
+    const items = applyFilters(base, q);
+    app.innerHTML = `<div class="wrap">
+      <nav class="crumbs"><a href="#/">Home</a><span aria-hidden="true">/</span><span>Search</span></nav>
+      <div class="page-head"><div><h1>${term ? `“${esc(term)}”` : 'Search'}</h1><p>${term ? '' : 'Type a model code, series or size in the search bar.'}</p></div></div>
+      ${terms.length ? listingLayout({ path: '/search', q, base, facetKeys: FACETS, bodyHtml: grouped(items, p => p.category, p => p.type, {}, sortMode), count: items.length }) : ''}
+    </div>`;
+    bindFilters('/search', q);
+  }
+
+  /* ---------- product ---------- */
+  function renderProduct(p) {
+    const cat = C.categories.find(c => c.name === p.category);
+    const type = cat.types.find(t => t.name === p.type);
+    const seriesDisplay = p.seriesGroup && p.seriesGroup !== p.series ? `${p.seriesGroup} / ${p.series}` : p.series;
+    const rows = [['Brand', p.brand], ['Series', seriesDisplay], ['Model', p.code], ['Category', p.category], ['Type', p.type],
+      ...Object.entries(p.attrs)].filter(r => r[1]);
+    const shown = new Set(Object.values(p.attrs).map(String));
+    const notes = (p.specs || []).filter(s => ![...shown].some(v => s.includes(v)) && s !== p.name && !/^Size:/.test(s));
+    const related = P.filter(x => x.type === p.type && x.category === p.category && x.id !== p.id).slice(0, 8);
+    const photoSrc = photoOf(p);
+    const drawingSrc = drawingOf(p);
+    const hasCustomPhoto = !!imgOverrides['photo:' + p.id];
+    const hasCustomDrawing = !!imgOverrides['drawing:' + p.id];
+
+    app.innerHTML = `<div class="wrap">
+      <nav class="crumbs"><a href="#/">Home</a><span aria-hidden="true">/</span><a href="#/c/${cat.id}">${esc(cat.name)}</a><span aria-hidden="true">/</span><a href="#/c/${cat.id}?type=${type.id}">${esc(type.name)}</a><span aria-hidden="true">/</span><span>${esc(p.code)}</span></nav>
+      <article class="pdp">
+        <div class="pdp__media">
+          <div class="pdp__img" id="pdp-image">${photoSrc ? `<img src="${esc(photoSrc)}" alt="${esc(p.brand + ' ' + p.code)}"><span class="hint">Click to enlarge</span>` : '<span class="muted">No image</span>'}</div>
+          <div class="img-actions">
+            <label class="img-btn" for="upload-photo" id="btn-replace-photo">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+              ${photoSrc ? 'Replace image' : 'Upload image'}
+            </label>
+            <input type="file" id="upload-photo" accept="image/*" hidden>
+            ${hasCustomPhoto ? `<button type="button" class="img-btn img-btn--ghost" id="btn-restore-photo">Restore original</button><span class="img-status">Custom image saved</span>` : ''}
+          </div>
+        </div>
+        <div class="pdp__info">
+          <div class="pdp__brand"><a href="#/brand/${slug(p.brand)}">${esc(p.brand)}</a>${seriesDisplay ? `<em>${esc(seriesDisplay)}</em>` : ''}</div>
+          <h1>${esc(p.code)}</h1>
+          <div class="pdp__name">${esc(p.name)}</div>
+          <h2>Specifications</h2>
+          <table class="spec"><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>
+          ${p.variants ? `<h2>Variants</h2><ul class="notes">${p.variants.map(v => `<li>${esc(v)}</li>`).join('')}</ul>` : ''}
+          ${notes.length ? `<h2>Notes</h2><ul class="notes">${notes.map(v => `<li>${esc(v)}</li>`).join('')}</ul>` : ''}
+          <p class="source">Source: ${esc(p.source)}${p.officialUrl ? ` · <a href="${esc(p.officialUrl)}" target="_blank" rel="noopener noreferrer">TOTO HK Official Page ↗</a>` : ''}</p>
+        </div>
+      </article>
+      <section class="pdp-drawing">
+        <div class="section-head">
+          <h2>Technical Drawing</h2>
+          <div class="img-actions img-actions--inline">
+            <label class="img-btn" for="upload-drawing" id="btn-replace-drawing">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+              ${drawingSrc ? 'Replace drawing' : 'Add drawing'}
+            </label>
+            <input type="file" id="upload-drawing" accept="image/*" hidden>
+            ${hasCustomDrawing ? `<button type="button" class="img-btn img-btn--ghost" id="btn-restore-drawing">Restore original</button>` : ''}
+          </div>
+        </div>
+        ${drawingSrc
+          ? `<div class="pdp-drawing__box" id="pdp-drawing" role="button" tabindex="0" aria-label="Enlarge technical drawing"><img src="${esc(drawingSrc)}" alt="${esc(p.brand + ' ' + p.code + ' technical drawing')}"></div>`
+          : `<div class="pdp-drawing__empty">No official drawing found for this model. Use “Add drawing” above to upload one.</div>`}
+      </section>
+      ${related.length ? `<div class="section-head"><h2>More ${esc(type.name)}</h2><a href="#/c/${cat.id}?type=${type.id}">View all</a></div>${grid(related)}` : ''}
+    </div>`;
+
+    const im = $('#pdp-image');
+    if (photoSrc) im.addEventListener('click', () => openLightbox(photoSrc, p.code));
+    const dr = $('#pdp-drawing');
+    if (drawingSrc && dr) {
+      dr.addEventListener('click', () => openLightbox(drawingSrc, `${p.code} technical drawing`));
+      dr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLightbox(drawingSrc, `${p.code} technical drawing`); } });
+    }
+
+    // Bind replace / restore handlers
+    $('#upload-photo').addEventListener('change', async e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await fileToDataUrl(file, 1400, 0.86);
+        await saveOverride('photo:' + p.id, dataUrl);
+        renderProduct(p);
+        toast('Product image replaced (saved in this browser)');
+      } catch (err) { toast('Could not load image: ' + err.message); }
+    });
+    $('#btn-restore-photo')?.addEventListener('click', async () => {
+      await deleteOverride('photo:' + p.id);
+      renderProduct(p);
+      toast('Original product image restored');
+    });
+    $('#upload-drawing').addEventListener('change', async e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await fileToDataUrl(file, 1600, 0.88);
+        await saveOverride('drawing:' + p.id, dataUrl);
+        renderProduct(p);
+        toast('Technical drawing updated (saved in this browser)');
+      } catch (err) { toast('Could not load drawing: ' + err.message); }
+    });
+    $('#btn-restore-drawing')?.addEventListener('click', async () => {
+      await deleteOverride('drawing:' + p.id);
+      renderProduct(p);
+      toast('Original technical drawing restored');
+    });
+
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- lightbox ---------- */
+  const lb = $('#lightbox');
+  function openLightbox(src, alt) { $('#lightbox-img').src = src; $('#lightbox-img').alt = alt; lb.hidden = false; }
+  lb.addEventListener('click', () => { lb.hidden = true; });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { lb.hidden = true; drawerOpen = false; const f = $('#filters'); f && f.classList.remove('is-open'); } });
+
+  /* ---------- search box ---------- */
+  let t;
+  const si = $('#search-input');
+  si.addEventListener('input', () => {
+    clearTimeout(t);
+    t = setTimeout(() => { const v = si.value.trim(); if (v) { keepScroll = true; location.hash = `/search?q=${encodeURIComponent(v)}`; } }, 220);
+  });
+  $('#search-form').addEventListener('submit', e => { e.preventDefault(); const v = si.value.trim(); if (v) location.hash = `/search?q=${encodeURIComponent(v)}`; });
+
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[data-scroll="brands"]');
+    if (a) { store.setItem('scrollBrands', '1'); if (!parseHash().parts.length) { e.preventDefault(); $('#brands').scrollIntoView(); } }
+  });
+
+  window.addEventListener('hashchange', () => {
+    const y = window.scrollY; const focus = document.activeElement === si;
+    if (!keepScroll) drawerOpen = false;
+    render();
+    if (keepScroll) { window.scrollTo(0, y); keepScroll = false; } else if (parseHash().parts[0] !== 'p' && parseHash().parts.length) window.scrollTo(0, 0);
+    if (focus) si.focus();
+  });
+
+  // Load any saved custom images before first render (with immediate fallback render)
+  loadAllOverrides().then(render);
+})();
