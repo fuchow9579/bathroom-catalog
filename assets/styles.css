@@ -623,3 +623,24 @@ a.chip:hover { background: var(--surface-2); color: var(--ink); }
   background: hsl(145 48% 95%); border: 1px solid hsl(145 38% 76%);
   color: hsl(145 55% 24%); font-weight: 500;
 }
+
+.proposal-list-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+}
+.proposal-list-head__left {
+  display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+}
+.proposal-list-head__left h2 { margin: 0; }
+.img-btn--clear {
+  font-weight: 600;
+  color: hsl(0 72% 40%);
+  border-color: hsl(0 60% 78%);
+  background: hsl(0 85% 98%);
+  padding: 0 14px;
+}
+.img-btn--clear:hover {
+  background: hsl(0 78% 94%);
+  border-color: hsl(0 68% 62%);
+  color: hsl(0 75% 34%);
+}

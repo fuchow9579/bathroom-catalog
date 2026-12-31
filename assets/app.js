@@ -1434,7 +1434,6 @@
           <p>Search and add products, edit detailed specifications, and export a formatted PowerPoint specification sheet.</p>
         </div>
         <div class="proposal-head-actions">
-          ${selected.length ? `<button type="button" class="img-btn img-btn--ghost" id="btn-clear-proposal">Clear list</button>` : ''}
           <button type="button" class="img-btn img-btn--export" id="btn-export-pdf" ${selected.length ? '' : 'disabled'}>Export PDF (.pdf)${selected.length ? ` · ${plural(selected.length, 'page')}` : ''}</button>
           <button type="button" class="btn-primary" id="btn-export-pptx" ${selected.length ? '' : 'disabled'}>Export PowerPoint (.pptx)${selected.length ? ` · ${plural(selected.length, 'slide')}` : ''}</button>
         </div>
@@ -1513,9 +1512,15 @@
       </section>
 
       <section class="proposal-list-section">
-        <div class="section-head" style="margin-top:34px">
-          <h2>3. Selected products (${selected.length})</h2>
-          <span class="muted" style="font-size:13px">Each item generates 1 slide · DIMENSION stays “As per drawing”</span>
+        <div class="section-head proposal-list-head" style="margin-top:34px">
+          <div class="proposal-list-head__left">
+            <h2>3. Selected products (${selected.length})</h2>
+            <span class="muted" style="font-size:13px">Each item generates 1 slide · DIMENSION stays “As per drawing”</span>
+          </div>
+          ${selected.length ? `<button type="button" class="img-btn img-btn--danger img-btn--clear" id="btn-clear-proposal">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+            Clear list (${selected.length})
+          </button>` : ''}
         </div>
         ${selected.length
           ? `<div class="proposal-items">
@@ -1629,12 +1634,14 @@
     }));
 
     $('#btn-clear-proposal')?.addEventListener('click', () => {
+      if (!proposalIds.length) return;
+      if (!confirm(`Clear all ${plural(proposalIds.length, 'product')} from your list?`)) return;
       proposalIds = [];
       saveJSON('bl_proposal_ids', proposalIds);
       scheduleCloudSave();
       renderNav('proposal', '');
       renderProposal();
-      toast('Proposal list cleared');
+      toast('Specifications list cleared');
     });
 
     // Export PDF
