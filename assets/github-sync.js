@@ -29,7 +29,7 @@
     return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
   }
 
-  function buildPayload({ catalog, products, imgOverrides, specOverrides }) {
+  function buildPayload({ catalog, products, imgOverrides, specOverrides, addedCount = 0, deletedCount = 0 }) {
     const stamp = versionStamp();
     const clonedProducts = products.map(p => ({
       ...p,
@@ -91,6 +91,8 @@
     const catalogText = '/* Updated via Bathroom Library Admin Mode */\nwindow.CATALOG = ' + JSON.stringify(outCatalog, null, 1) + ';\n';
 
     const parts = [];
+    if (addedCount) parts.push(`+${addedCount} added`);
+    if (deletedCount) parts.push(`-${deletedCount} removed`);
     if (photoCount) parts.push(`${photoCount} photo${photoCount === 1 ? '' : 's'}`);
     if (drawingCount) parts.push(`${drawingCount} drawing${drawingCount === 1 ? '' : 's'}`);
     if (specCount) parts.push(`${specCount} spec edit${specCount === 1 ? '' : 's'}`);
@@ -102,7 +104,7 @@
       photoCount,
       drawingCount,
       specCount,
-      totalChanges: photoCount + drawingCount + specCount,
+      totalChanges: addedCount + deletedCount + photoCount + drawingCount + specCount,
       summary,
     };
   }
@@ -147,12 +149,14 @@
     products,
     imgOverrides,
     specOverrides,
+    addedCount = 0,
+    deletedCount = 0,
     onProgress,
   }) {
     if (!token || !token.trim()) throw new Error('Please enter your GitHub Personal Access Token first.');
     token = token.trim();
 
-    const payload = buildPayload({ catalog, products, imgOverrides, specOverrides });
+    const payload = buildPayload({ catalog, products, imgOverrides, specOverrides, addedCount, deletedCount });
     if (payload.totalChanges === 0) {
       throw new Error('No pending changes to push.');
     }
@@ -246,11 +250,11 @@
     };
   };
 
-  window.exportChangesZip = async function exportChangesZip({ catalog, products, imgOverrides, specOverrides }) {
+  window.exportChangesZip = async function exportChangesZip({ catalog, products, imgOverrides, specOverrides, addedCount = 0, deletedCount = 0 }) {
     if (typeof window.JSZip !== 'function') {
       throw new Error('JSZip library failed to load.');
     }
-    const payload = buildPayload({ catalog, products, imgOverrides, specOverrides });
+    const payload = buildPayload({ catalog, products, imgOverrides, specOverrides, addedCount, deletedCount });
     const zip = new window.JSZip();
     for (const f of payload.binaryFiles) {
       zip.file(f.path, f.base64, { base64: true });

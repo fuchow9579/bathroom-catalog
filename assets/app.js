@@ -273,7 +273,26 @@
   // Every other signed-in user gets Viewer Mode + their own private cloud-synced workspace.
   let isAdmin = false;
   let specOverrides = loadJSON('bl_spec_overrides', {}); // { [productId]: { name, code, brand, series, attrs } }
+  let addedProducts = loadJSON('bl_added_products', []); // array of full product objects
+  let deletedProductIds = loadJSON('bl_deleted_ids', []); // array of deleted product IDs
   let editingSpecsId = null;
+
+  // Apply local Admin deletions & additions to live P / byId
+  if (deletedProductIds.length) {
+    const delSet = new Set(deletedProductIds);
+    for (let i = P.length - 1; i >= 0; i--) {
+      if (delSet.has(P[i].id)) {
+        delete byId[P[i].id];
+        P.splice(i, 1);
+      }
+    }
+  }
+  addedProducts.forEach(ap => {
+    if (!byId[ap.id] && !deletedProductIds.includes(ap.id)) {
+      P.push(ap);
+      byId[ap.id] = ap;
+    }
+  });
 
   // Snapshot original product data so Admin can reset an item cleanly
   const origProducts = {};
@@ -329,7 +348,11 @@
 
   async function clearAllLocalOverrides() {
     specOverrides = {};
+    addedProducts = [];
+    deletedProductIds = [];
     saveJSON('bl_spec_overrides', {});
+    saveJSON('bl_added_products', []);
+    saveJSON('bl_deleted_ids', []);
     const keys = Object.keys(imgOverrides);
     for (const k of keys) await deleteOverride(k);
   }
@@ -386,10 +409,157 @@
     };
   }
 
+  function openAddProductModal() {
+    let modal = $('#add-prod-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'add-prod-modal';
+      modal.className = 'gh-modal';
+      document.body.appendChild(modal);
+    }
+    const { parts, q } = parseHash();
+    const curCat = parts[0] === 'c' && catBySlug[parts[1]] ? catBySlug[parts[1]] : C.categories[0];
+    const curTypeSlug = q.get('type');
+    const curType = curCat.types.find(t => t.id === curTypeSlug)?.name || curCat.types[0]?.name || '';
+    const brandNames = [...new Set(C.brands.map(b => b.name).concat(P.map(p => p.brand)))].sort();
+
+    modal.innerHTML = `<div class="gh-modal__card gh-modal__card--wide" role="dialog" aria-modal="true" aria-labelledby="add-prod-title">
+      <h3 id="add-prod-title">Add New Product</h3>
+      <p class="gh-modal__desc">Creates a new product following the exact catalogue format. Push to GitHub when ready to publish.</p>
+      <form id="add-prod-form" class="add-prod-form">
+        <div class="spec-editor__grid">
+          <label class="field">
+            <span>BRAND</span>
+            <input type="text" name="brand" list="brand-options" value="${esc(brandNames[0] || 'TOTO')}" required>
+            <datalist id="brand-options">${brandNames.map(b => `<option value="${esc(b)}">`).join('')}</datalist>
+          </label>
+          <label class="field">
+            <span>SERIES (OPTIONAL)</span>
+            <input type="text" name="series" placeholder="e.g. NEOREST LS">
+          </label>
+          <label class="field">
+            <span>CATEGORY</span>
+            <select name="category" id="add-prod-cat">
+              ${C.categories.map(c => `<option value="${esc(c.name)}" ${c.name === curCat.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
+            <span>TYPE</span>
+            <select name="type" id="add-prod-type"></select>
+          </label>
+          <label class="field">
+            <span>MODEL NO. *</span>
+            <input type="text" name="code" placeholder="e.g. CW822RA" required>
+          </label>
+          <label class="field">
+            <span>ORIGIN</span>
+            <input type="text" name="origin" placeholder="e.g. Japan / PRC">
+          </label>
+          <label class="field field--full">
+            <span>DESCRIPTION / NAME *</span>
+            <input type="text" name="name" placeholder="e.g. Elongated Tornado Flush Wall Hung Toilet" required>
+          </label>
+          <label class="field">
+            <span>SIZE (MM)</span>
+            <input type="text" name="size" placeholder="e.g. 540 x 380 x 340mm">
+          </label>
+          <label class="field">
+            <span>COLOUR / FINISH</span>
+            <input type="text" name="colour" placeholder="e.g. White">
+          </label>
+          <label class="field">
+            <span>PRODUCT PHOTO (OPTIONAL)</span>
+            <input type="file" name="photo" accept="image/*">
+          </label>
+          <label class="field">
+            <span>TECHNICAL DRAWING (OPTIONAL)</span>
+            <input type="file" name="drawing" accept="image/*">
+          </label>
+        </div>
+        <div class="gh-modal__actions">
+          <span style="margin-left:auto;display:flex;gap:8px">
+            <button type="button" class="img-btn img-btn--ghost" id="add-prod-cancel">Cancel</button>
+            <button type="submit" class="btn-primary" style="height:34px;padding:0 16px;font-size:13px">Add product</button>
+          </span>
+        </div>
+      </form>
+    </div>`;
+    modal.hidden = false;
+
+    const catSel = $('#add-prod-cat');
+    const typeSel = $('#add-prod-type');
+    const fillTypes = (preferType) => {
+      const c = C.categories.find(x => x.name === catSel.value) || C.categories[0];
+      typeSel.innerHTML = c.types.map(t => `<option value="${esc(t.name)}" ${t.name === preferType ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+    };
+    fillTypes(curType);
+    catSel.addEventListener('change', () => fillTypes(''));
+
+    $('#add-prod-cancel').onclick = () => { modal.hidden = true; };
+    $('#add-prod-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target;
+      const brand = f.elements.brand.value.trim() || 'TOTO';
+      const code = f.elements.code.value.trim();
+      const name = f.elements.name.value.trim();
+      if (!code || !name) return;
+
+      let id = slug(`${brand}-${code}`);
+      let n = 2;
+      while (byId[id]) { id = slug(`${brand}-${code}-${n++}`); }
+
+      const series = f.elements.series.value.trim() || null;
+      const seriesGroup = !series ? null : series.startsWith('NEOREST') ? 'NEOREST' : series.startsWith('WASHLET') ? 'WASHLET' : series;
+      const attrs = {};
+      if (f.elements.origin.value.trim()) attrs.Origin = f.elements.origin.value.trim();
+      if (f.elements.size.value.trim()) attrs.Size = f.elements.size.value.trim();
+      if (f.elements.colour.value.trim()) attrs.Colour = f.elements.colour.value.trim();
+
+      const newProd = {
+        id,
+        brand,
+        code,
+        name,
+        category: f.elements.category.value,
+        type: f.elements.type.value,
+        series,
+        seriesGroup,
+        specs: Object.values(attrs),
+        attrs,
+        image: null,
+        source: 'Admin added',
+      };
+
+      const photoFile = f.elements.photo.files && f.elements.photo.files[0];
+      if (photoFile) {
+        const dataUrl = await fileToDataUrl(photoFile, 1400, 0.86);
+        await saveOverride('photo:' + id, dataUrl);
+      }
+      const drawingFile = f.elements.drawing.files && f.elements.drawing.files[0];
+      if (drawingFile) {
+        const dataUrl = await fileToDataUrl(drawingFile, 1600, 0.88);
+        await saveOverride('drawing:' + id, dataUrl);
+      }
+
+      P.push(newProd);
+      byId[id] = newProd;
+      addedProducts.push(newProd);
+      saveJSON('bl_added_products', addedProducts);
+      if (!C.brands.some(b => b.name.toLowerCase() === brand.toLowerCase())) {
+        C.brands.push({ id: slug(brand), name: brand, country: '', blurb: `${brand} sanitaryware collection.` });
+      }
+
+      modal.hidden = true;
+      renderAdminBar();
+      location.hash = `#/p/${id}`;
+      toast(`Added ${code} (click Push to GitHub to publish)`);
+    });
+  }
+
   let isSyncingGitHub = false;
   async function runGitHubPush() {
     if (isSyncingGitHub) return;
-    const totalPending = Object.keys(specOverrides).length + Object.keys(imgOverrides).length;
+    const totalPending = Object.keys(specOverrides).length + Object.keys(imgOverrides).length + addedProducts.length + deletedProductIds.length;
     if (!totalPending) { toast('No pending changes to push'); return; }
     const token = ls.getItem('bl_github_token');
     if (!token) { openGitHubTokenModal(runGitHubPush); return; }
@@ -410,12 +580,14 @@
         products: P,
         imgOverrides,
         specOverrides,
+        addedCount: addedProducts.length,
+        deletedCount: deletedProductIds.length,
         onProgress: msg => { if (lbl) lbl.innerHTML = `<strong>Admin Mode</strong> · ${esc(msg)}`; },
       });
       await clearAllLocalOverrides();
       isSyncingGitHub = false;
       renderAdminBar();
-      toast(`Pushed ${res.summary} to GitHub! Pages updates in ~30–60s.`);
+      toast(`Pushed ${res.summary} to GitHub! Live site updates in ~30–60s.`);
     } catch (err) {
       isSyncingGitHub = false;
       renderAdminBar();
@@ -440,22 +612,34 @@
     }
     const nSpec = Object.keys(specOverrides).length;
     const nImg = Object.keys(imgOverrides).length;
-    const nTotal = nSpec + nImg;
+    const nAdd = addedProducts.length;
+    const nDel = deletedProductIds.length;
+    const nTotal = nSpec + nImg + nAdd + nDel;
     const hasToken = !!ls.getItem('bl_github_token');
-    const summary = nTotal ? `${nTotal} pending (${nSpec} spec · ${nImg} img)` : 'No pending changes';
+    const parts = [];
+    if (nAdd) parts.push(`+${nAdd} new`);
+    if (nDel) parts.push(`-${nDel} del`);
+    if (nSpec) parts.push(`${nSpec} spec`);
+    if (nImg) parts.push(`${nImg} img`);
+    const summary = nTotal ? `${nTotal} pending (${parts.join(' · ')})` : 'No pending changes';
     bar.innerHTML = `<div class="admin-bar__inner">
       <span class="admin-bar__label" id="admin-bar-label"><strong>Admin Mode</strong> · ${esc(summary)}</span>
       <div class="admin-bar__actions">
+        <button type="button" class="admin-bar__btn" id="admin-add-product">+ Add product</button>
         <button type="button" class="admin-bar__btn admin-bar__btn--primary" id="admin-push-gh" ${nTotal && !isSyncingGitHub ? '' : 'disabled'}>Push to GitHub${nTotal ? ` (${nTotal})` : ''}</button>
         <button type="button" class="admin-bar__btn" id="admin-export-zip" ${nTotal ? '' : 'disabled'}>Export ZIP</button>
         <button type="button" class="admin-bar__btn" id="admin-gh-settings">${hasToken ? 'Token ✓' : 'GitHub Token'}</button>
         <button type="button" class="admin-bar__btn admin-bar__btn--exit" id="admin-exit">Sign Out</button>
       </div>
     </div>`;
+    $('#admin-add-product').onclick = openAddProductModal;
     $('#admin-push-gh').onclick = runGitHubPush;
     $('#admin-export-zip').onclick = async () => {
       try {
-        const res = await window.exportChangesZip({ catalog: C, products: P, imgOverrides, specOverrides });
+        const res = await window.exportChangesZip({
+          catalog: C, products: P, imgOverrides, specOverrides,
+          addedCount: addedProducts.length, deletedCount: deletedProductIds.length,
+        });
         toast(`Exported ${res.fileName} (${res.summary})`);
       } catch (err) {
         toast('ZIP export failed: ' + err.message);
@@ -504,7 +688,7 @@
     else if (a === 'c' && catBySlug[b]) { renderCategory(catBySlug[b], q); title = `${catBySlug[b].name} — ${title}`; }
     else if (a === 'brand' && brandBySlug[b]) { renderBrand(brandBySlug[b], q); title = `${brandBySlug[b].name} — ${title}`; }
     else if (a === 'search') { renderSearch(q); title = `Search — ${title}`; }
-    else if (a === 'proposal') { renderProposal(); title = `Proposal Builder — ${title}`; }
+    else if (a === 'proposal') { renderProposal(); title = `Specifications builder — ${title}`; }
     else if (a === 'p' && byId[b]) { renderProduct(byId[b]); title = `${byId[b].brand} ${byId[b].code} — ${title}`; }
     else { app.innerHTML = `<div class="wrap empty"><b>Page not found</b><a href="#/">Back to catalogue</a></div>`; }
     document.title = title;
@@ -517,7 +701,7 @@
     $('#mainnav').innerHTML = C.categories.map(c =>
       `<a id="nav-${c.id}" href="#/c/${c.id}" class="${a === 'c' && b === c.id ? 'is-active' : ''}">${esc(c.name)}</a>`).join('') +
       `<a id="nav-brands" href="#/" data-scroll="brands" class="${a === 'brand' ? 'is-active' : ''}">Brands</a>` +
-      `<a id="nav-proposal" href="#/proposal" class="nav-proposal ${a === 'proposal' ? 'is-active' : ''}">Proposal${countBadge}</a>`;
+      `<a id="nav-proposal" href="#/proposal" class="nav-proposal ${a === 'proposal' ? 'is-active' : ''}">Specifications builder${countBadge}</a>`;
   }
 
   /* ---------- shared pieces ---------- */
@@ -1045,7 +1229,7 @@
           </div>
           <div class="spec-heading">
             <h2>Specifications</h2>
-            ${isAdmin && !isEditing ? `<button type="button" class="img-btn" id="btn-edit-specs" style="height:28px;font-size:12px;padding:0 11px">Edit specifications</button>` : ''}
+            ${isAdmin && !isEditing ? `<div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="img-btn" id="btn-edit-specs" style="height:28px;font-size:12px;padding:0 11px">Edit specifications</button><button type="button" class="img-btn img-btn--danger" id="btn-delete-product" style="height:28px;font-size:12px;padding:0 11px">Delete product</button></div>` : ''}
           </div>
           ${specEditorHtml}
           ${p.variants ? `<h2>Variants</h2><ul class="notes">${p.variants.map(v => `<li>${esc(v)}</li>`).join('')}</ul>` : ''}
@@ -1111,6 +1295,38 @@
       $('#btn-edit-specs')?.addEventListener('click', () => {
         editingSpecsId = p.id;
         renderProduct(p);
+      });
+      $('#btn-delete-product')?.addEventListener('click', async () => {
+        if (!confirm(`Remove "${p.brand} ${p.code}" from the catalogue?\n\nClick "Push to GitHub" in the Admin bar to publish the removal.`)) return;
+        const idx = P.findIndex(x => x.id === p.id);
+        if (idx >= 0) P.splice(idx, 1);
+        delete byId[p.id];
+
+        const wasAdded = addedProducts.some(x => x.id === p.id);
+        if (wasAdded) {
+          addedProducts = addedProducts.filter(x => x.id !== p.id);
+          saveJSON('bl_added_products', addedProducts);
+        } else if (!deletedProductIds.includes(p.id)) {
+          deletedProductIds.push(p.id);
+          saveJSON('bl_deleted_ids', deletedProductIds);
+        }
+
+        if (specOverrides[p.id]) {
+          delete specOverrides[p.id];
+          saveJSON('bl_spec_overrides', specOverrides);
+        }
+        await deleteOverride('photo:' + p.id);
+        await deleteOverride('drawing:' + p.id);
+
+        if (proposalIds.includes(p.id)) {
+          proposalIds = proposalIds.filter(x => x !== p.id);
+          saveJSON('bl_proposal_ids', proposalIds);
+          scheduleCloudSave();
+        }
+
+        renderAdminBar();
+        toast(`Removed ${p.code} (click Push to GitHub to publish)`);
+        location.hash = `#/c/${cat.id}?type=${type.id}`;
       });
       const form = $('#spec-editor-form');
       if (form) {
@@ -1198,10 +1414,10 @@
       : [];
 
     app.innerHTML = `<div class="wrap proposal-page">
-      <nav class="crumbs"><a href="#/">Home</a><span aria-hidden="true">/</span><span>Proposal Builder</span></nav>
+      <nav class="crumbs"><a href="#/">Home</a><span aria-hidden="true">/</span><span>Specifications builder</span></nav>
       <div class="page-head">
         <div>
-          <h1>Proposal Builder</h1>
+          <h1>Specifications builder</h1>
           <p>Search and add products, edit detailed specifications, and export a formatted PowerPoint specification sheet.</p>
         </div>
         <div class="proposal-head-actions">
