@@ -1,0 +1,132 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection users/{userId}
+//     - uid: string (required, immutable, == request.auth.uid && == userId, size <= 128)
+//     - displayName: string (optional, size <= 120)
+//     - photoURL: string (optional, http/https URL or empty, size <= 1024)
+//     - updatedAt: timestamp (optional)
+//     (Note: No PII such as email or phone is stored on users/{userId} for non-owner visibility;
+//      strictly owner-only access applies to every document below.)
+//
+//   Subcollection users/{userId}/workspace/{docId}  (docId == 'proposal')
+//     - ownerId: string (required, immutable, == request.auth.uid && == userId, size <= 128)
+//     - proposalIds: list of string (required, size <= 200)
+//     - detailSpecs: map (required, size <= 200)
+//     - finishOverrides: map (required, size <= 200)
+//     - meta: map (required, keys only contact, tel, origin, supplier, address, fax; size <= 6)
+//     - updatedAt: timestamp (optional)
+//
+// Access Matrix:
+//   - users/{userId}: get, list, create, update, delete -> owner only (request.auth.uid == userId)
+//   - users/{userId}/workspace/{docId}: get, list, create, update, delete -> owner only (request.auth.uid == userId && docId == 'proposal')
+//   - All other paths: denied by default.
+//
+// Admin note:
+//   - Official catalogue images/specs remain hosted in GitHub Pages (fuchow9579/bathroom-catalog).
+//   - Client Admin UI unlocks automatically for the verified bootstrapped admin email only.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'fuchow9579@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUrlOrEmpty(url) {
+      return url is string
+        && url.size() <= 1024
+        && (url == '' || url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidStringField(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidUser(data, userId) {
+      return hasRequiredFields(['uid'])
+        && hasOnlyAllowedFields(['uid', 'displayName', 'photoURL', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid.size() <= 128
+        && (!('displayName' in data) || isValidStringField(data.displayName, 120))
+        && (!('photoURL' in data) || isValidUrlOrEmpty(data.photoURL))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidMeta(m) {
+      return m is map
+        && m.keys().hasOnly(['contact', 'tel', 'origin', 'supplier', 'address', 'fax'])
+        && (!('contact' in m) || isValidStringField(m.contact, 120))
+        && (!('tel' in m) || isValidStringField(m.tel, 60))
+        && (!('origin' in m) || isValidStringField(m.origin, 120))
+        && (!('supplier' in m) || isValidStringField(m.supplier, 200))
+        && (!('address' in m) || isValidStringField(m.address, 400))
+        && (!('fax' in m) || isValidStringField(m.fax, 60));
+    }
+
+    function isValidWorkspace(data, userId) {
+      return hasRequiredFields(['ownerId', 'proposalIds', 'detailSpecs', 'finishOverrides', 'meta'])
+        && hasOnlyAllowedFields(['ownerId', 'proposalIds', 'detailSpecs', 'finishOverrides', 'meta', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() <= 128
+        && data.proposalIds is list
+        && data.proposalIds.size() <= 200
+        && data.detailSpecs is map
+        && data.detailSpecs.size() <= 200
+        && data.finishOverrides is map
+        && data.finishOverrides.size() <= 200
+        && isValidMeta(data.meta)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    match /users/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == request.auth.uid
+        && isValidUser(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['uid'])
+        && isValidUser(request.resource.data, userId);
+
+      match /workspace/{docId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && docId == 'proposal'
+          && request.resource.data.ownerId == request.auth.uid
+          && isValidWorkspace(request.resource.data, userId);
+        allow update: if isOwner(userId)
+          && docId == 'proposal'
+          && areImmutableFieldsUnchanged(['ownerId'])
+          && isValidWorkspace(request.resource.data, userId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

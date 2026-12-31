@@ -1,0 +1,26 @@
+{
+  "entities": {
+    "UserProfile": {
+      "path": "users/{userId}",
+      "description": "Minimal owner-only profile document for signed-in Google users.",
+      "fields": {
+        "uid": "string (required, immutable)",
+        "displayName": "string (optional, <= 120)",
+        "photoURL": "string (optional, URL <= 1024)",
+        "updatedAt": "timestamp (optional)"
+      }
+    },
+    "UserWorkspace": {
+      "path": "users/{userId}/workspace/proposal",
+      "description": "Private per-user proposal builder state synced across all devices.",
+      "fields": {
+        "ownerId": "string (required, immutable)",
+        "proposalIds": "list<string> (required, <= 200)",
+        "detailSpecs": "map<string, string> (required, <= 200)",
+        "finishOverrides": "map<string, string> (required, <= 200)",
+        "meta": "map (contact, tel, origin, supplier, address, fax)",
+        "updatedAt": "timestamp (optional)"
+      }
+    }
+  }
+}

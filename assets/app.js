@@ -147,17 +147,107 @@
     fax: 'N/A',
   }, loadJSON('bl_proposal_meta', {}));
 
+  /* ---------- Cloud Sync (Firebase Auth + Firestore Starter Tier) ---------- */
+  let cloudUser = null;
+  let cloudSaveTimer = null;
+  let cloudSyncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
+  let suppressCloudWrite = false;
+
+  function scheduleCloudSave() {
+    if (suppressCloudWrite || !window.BL_CLOUD || !window.BL_CLOUD.getUser()) return;
+    cloudSyncState = 'saving';
+    updateCloudStatusEls();
+    clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = setTimeout(async () => {
+      try {
+        const ok = await window.BL_CLOUD.saveWorkspace({
+          proposalIds,
+          detailSpecs,
+          finishOverrides,
+          meta: proposalMeta,
+        });
+        cloudSyncState = ok ? 'saved' : 'idle';
+      } catch {
+        cloudSyncState = 'error';
+      }
+      updateCloudStatusEls();
+    }, 500);
+  }
+
+  function updateCloudStatusEls() {
+    const label = !cloudUser
+      ? 'Local only · Sign in with Google to sync across devices'
+      : cloudSyncState === 'saving'
+        ? 'Syncing to cloud…'
+        : cloudSyncState === 'error'
+          ? 'Sync error · Saved locally'
+          : `Synced to cloud · ${cloudUser.email || ''}`;
+    const dsStatus = $('#detail-spec-status');
+    if (dsStatus) dsStatus.textContent = label;
+    const psBanner = $('#proposal-sync-text');
+    if (psBanner) psBanner.textContent = label;
+  }
+
+  function renderAuthSlot() {
+    const slot = $('#auth-slot');
+    if (!slot) return;
+    if (!cloudUser) {
+      slot.innerHTML = `<button type="button" class="auth-btn" id="btn-google-signin">Sign in</button>`;
+      $('#btn-google-signin').onclick = handleGoogleSignIn;
+    } else {
+      const initial = (cloudUser.displayName || cloudUser.email || 'U').trim().charAt(0).toUpperCase();
+      const avatar = cloudUser.photoURL
+        ? `<img src="${esc(cloudUser.photoURL)}" alt="" referrerpolicy="no-referrer">`
+        : `<span>${esc(initial)}</span>`;
+      slot.innerHTML = `<div class="auth-user">
+        <span class="auth-avatar" title="${esc(cloudUser.email || '')}">${avatar}</span>
+        <button type="button" class="auth-signout" id="btn-google-signout" title="Sign out (${esc(cloudUser.email || '')})">Sign out</button>
+      </div>`;
+      $('#btn-google-signout').onclick = handleGoogleSignOut;
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    if (!window.BL_CLOUD) {
+      toast('Cloud sign-in is loading, please try again in a second.');
+      return;
+    }
+    try {
+      const u = await window.BL_CLOUD.signIn();
+      if (u) toast(`Signed in as ${u.displayName || u.email}`);
+    } catch (err) {
+      console.error(err);
+      if (err && err.code === 'auth/unauthorized-domain') {
+        toast('Domain not yet authorized in Firebase Auth.');
+      } else {
+        toast('Sign-in failed: ' + (err.message || err));
+      }
+    }
+  }
+
+  async function handleGoogleSignOut() {
+    if (!window.BL_CLOUD) return;
+    try {
+      await window.BL_CLOUD.signOut();
+      toast('Signed out');
+    } catch (err) {
+      toast('Sign-out failed: ' + (err.message || err));
+    }
+  }
+
   const inProposal = id => proposalIds.includes(id);
   function toggleProposal(id) {
     if (inProposal(id)) {
       proposalIds = proposalIds.filter(x => x !== id);
       saveJSON('bl_proposal_ids', proposalIds);
       renderNav(parseHash().parts[0], parseHash().parts[1]);
+      scheduleCloudSave();
       return false;
     }
     proposalIds.push(id);
     saveJSON('bl_proposal_ids', proposalIds);
     renderNav(parseHash().parts[0], parseHash().parts[1]);
+    scheduleCloudSave();
     return true;
   }
   const getDetailSpec = id => detailSpecs[id] || '';
@@ -165,19 +255,23 @@
     if (val.trim()) detailSpecs[id] = val;
     else delete detailSpecs[id];
     saveJSON('bl_detailed_specs', detailSpecs);
+    scheduleCloudSave();
   }
   const getFinish = p => (finishOverrides[p.id] !== undefined ? finishOverrides[p.id] : (p.attrs && p.attrs.Colour ? p.attrs.Colour : 'Please refer to the photo'));
   function setFinish(id, val) {
     finishOverrides[id] = val;
     saveJSON('bl_finish_overrides', finishOverrides);
+    scheduleCloudSave();
   }
-  function saveProposalMeta() { saveJSON('bl_proposal_meta', proposalMeta); }
+  function saveProposalMeta() {
+    saveJSON('bl_proposal_meta', proposalMeta);
+    scheduleCloudSave();
+  }
 
   /* ---------- Admin Mode & master specification overrides ---------- */
-  // Default is Viewer Mode so shared links stay clean & read-only for images/specs.
-  // Each viewer still gets their own independent Detailed specifications & Proposal list.
-  const getAdminPin = () => ls.getItem('bl_admin_pin') || 'admin2026';
-  let isAdmin = store.getItem('bl_is_admin') === '1';
+  // Admin Mode unlocks automatically ONLY for the verified Google account (fuchow9579@gmail.com).
+  // Every other signed-in user gets Viewer Mode + their own private cloud-synced workspace.
+  let isAdmin = false;
   let specOverrides = loadJSON('bl_spec_overrides', {}); // { [productId]: { name, code, brand, series, attrs } }
   let editingSpecsId = null;
 
@@ -332,7 +426,7 @@
 
   function renderAdminBar() {
     const footBtn = $('#btn-admin-toggle');
-    if (footBtn) footBtn.textContent = isAdmin ? 'Admin Mode (Active)' : 'Admin';
+    if (footBtn) footBtn.textContent = isAdmin ? 'Admin Mode (Active)' : 'Admin Sign In';
     let bar = $('#admin-bar');
     if (!isAdmin) {
       if (bar) bar.remove();
@@ -355,8 +449,7 @@
         <button type="button" class="admin-bar__btn admin-bar__btn--primary" id="admin-push-gh" ${nTotal && !isSyncingGitHub ? '' : 'disabled'}>Push to GitHub${nTotal ? ` (${nTotal})` : ''}</button>
         <button type="button" class="admin-bar__btn" id="admin-export-zip" ${nTotal ? '' : 'disabled'}>Export ZIP</button>
         <button type="button" class="admin-bar__btn" id="admin-gh-settings">${hasToken ? 'Token ✓' : 'GitHub Token'}</button>
-        <button type="button" class="admin-bar__btn" id="admin-change-pin">Set PIN</button>
-        <button type="button" class="admin-bar__btn admin-bar__btn--exit" id="admin-exit">Exit Admin</button>
+        <button type="button" class="admin-bar__btn admin-bar__btn--exit" id="admin-exit">Sign Out</button>
       </div>
     </div>`;
     $('#admin-push-gh').onclick = runGitHubPush;
@@ -369,36 +462,19 @@
       }
     };
     $('#admin-gh-settings').onclick = () => openGitHubTokenModal();
-    $('#admin-change-pin').onclick = () => {
-      const next = prompt('Enter new Admin passcode (saved in this browser):', '');
-      if (next && next.trim()) { ls.setItem('bl_admin_pin', next.trim()); toast('Admin passcode updated'); }
-    };
-    $('#admin-exit').onclick = () => {
-      isAdmin = false; editingSpecsId = null;
-      store.removeItem('bl_is_admin');
-      renderAdminBar(); render();
-      toast('Exited Admin Mode');
-    };
+    $('#admin-exit').onclick = handleGoogleSignOut;
   }
 
   function promptAdminToggle() {
     if (isAdmin) {
-      isAdmin = false; editingSpecsId = null;
-      store.removeItem('bl_is_admin');
-      renderAdminBar(); render();
-      toast('Exited Admin Mode');
+      toast('Signed in as Admin');
       return;
     }
-    const pin = prompt('Enter Admin passcode to edit images & specifications:', '');
-    if (pin === null) return;
-    if (pin.trim() === getAdminPin()) {
-      isAdmin = true;
-      store.setItem('bl_is_admin', '1');
-      renderAdminBar(); render();
-      toast('Admin Mode enabled');
-    } else {
-      toast('Incorrect passcode');
+    if (cloudUser) {
+      toast('Only the admin Google account can edit official specs & images.');
+      return;
     }
+    handleGoogleSignIn();
   }
 
   /* ---------- UI state (persisted across re-renders) ---------- */
@@ -1134,6 +1210,11 @@
         </div>
       </div>
 
+      <div class="sync-banner">
+        <span id="proposal-sync-text">${cloudUser ? `Synced to cloud · ${esc(cloudUser.email || '')}` : 'Local only · Sign in with Google to sync your Proposal & Detailed specifications across devices.'}</span>
+        ${cloudUser ? '' : `<button type="button" class="img-btn" id="btn-proposal-signin" style="height:28px;padding:0 12px;font-size:12px">Sign in with Google</button>`}
+      </div>
+
       <section class="proposal-card">
         <h2>1. Search &amp; add products</h2>
         <div class="proposal-search">
@@ -1285,12 +1366,15 @@
       setDetailSpec(el.dataset.detailId, el.value);
     }));
 
+    $('#btn-proposal-signin')?.addEventListener('click', handleGoogleSignIn);
+
     // Reorder / remove
     app.querySelectorAll('[data-move-up]').forEach(btn => btn.addEventListener('click', () => {
       const i = Number(btn.dataset.moveUp);
       if (i > 0) {
         [proposalIds[i - 1], proposalIds[i]] = [proposalIds[i], proposalIds[i - 1]];
         saveJSON('bl_proposal_ids', proposalIds);
+        scheduleCloudSave();
         keepScroll = true; renderProposal();
       }
     }));
@@ -1299,6 +1383,7 @@
       if (i < proposalIds.length - 1) {
         [proposalIds[i], proposalIds[i + 1]] = [proposalIds[i + 1], proposalIds[i]];
         saveJSON('bl_proposal_ids', proposalIds);
+        scheduleCloudSave();
         keepScroll = true; renderProposal();
       }
     }));
@@ -1310,6 +1395,7 @@
     $('#btn-clear-proposal')?.addEventListener('click', () => {
       proposalIds = [];
       saveJSON('bl_proposal_ids', proposalIds);
+      scheduleCloudSave();
       renderNav('proposal', '');
       renderProposal();
       toast('Proposal list cleared');
@@ -1376,6 +1462,73 @@
     if (focus) si.focus();
   });
 
+  function bindCloud() {
+    if (!window.BL_CLOUD || bindCloud.done) return;
+    bindCloud.done = true;
+
+    window.BL_CLOUD.onAuthChange((user, adminFlag) => {
+      cloudUser = user || null;
+      isAdmin = !!adminFlag;
+      if (!isAdmin) editingSpecsId = null;
+      cloudSyncState = user ? 'saved' : 'idle';
+      renderAuthSlot();
+      renderAdminBar();
+      render();
+    });
+
+    window.BL_CLOUD.onWorkspaceChange((data, info) => {
+      if (!cloudUser) return;
+      if (!info.exists && info.firstLoad) {
+        // First time this user signs in: migrate any existing local draft up to Firestore!
+        const hasLocal = proposalIds.length > 0 || Object.keys(detailSpecs).length > 0 || Object.keys(finishOverrides).length > 0;
+        if (hasLocal) {
+          scheduleCloudSave();
+        }
+        updateCloudStatusEls();
+        return;
+      }
+      if (data) {
+        // Apply live cloud data without echoing a write back
+        suppressCloudWrite = true;
+        proposalIds = Array.isArray(data.proposalIds) ? data.proposalIds.filter(id => byId[id]) : [];
+        detailSpecs = (data.detailSpecs && typeof data.detailSpecs === 'object') ? Object.assign({}, data.detailSpecs) : {};
+        finishOverrides = (data.finishOverrides && typeof data.finishOverrides === 'object') ? Object.assign({}, data.finishOverrides) : {};
+        if (data.meta && typeof data.meta === 'object') {
+          proposalMeta = Object.assign({
+            contact: 'Charles Chow',
+            tel: '95793732',
+            origin: '',
+            supplier: 'VSC Building Products Co. Ltd',
+            address: '41 Lockhart Road, East Town Building, Wan Chai',
+            fax: 'N/A',
+          }, data.meta);
+        }
+        saveJSON('bl_proposal_ids', proposalIds);
+        saveJSON('bl_detailed_specs', detailSpecs);
+        saveJSON('bl_finish_overrides', finishOverrides);
+        saveJSON('bl_proposal_meta', proposalMeta);
+        suppressCloudWrite = false;
+        cloudSyncState = 'saved';
+        renderNav(parseHash().parts[0], parseHash().parts[1]);
+        // Only re-render if user is not actively typing in a textarea/input
+        const tag = document.activeElement && document.activeElement.tagName;
+        if (tag !== 'TEXTAREA' && tag !== 'INPUT') {
+          keepScroll = true;
+          render();
+          keepScroll = false;
+        } else {
+          updateCloudStatusEls();
+        }
+      }
+    });
+  }
+
   // Load any saved custom images before first render (with immediate fallback render)
-  loadAllOverrides().then(() => { render(); renderAdminBar(); });
+  loadAllOverrides().then(() => {
+    renderAuthSlot();
+    render();
+    renderAdminBar();
+    if (window.BL_CLOUD) bindCloud();
+    else window.addEventListener('bl-cloud-ready', bindCloud, { once: true });
+  });
 })();

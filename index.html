@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%231d1f23%22/%3E%3Ctext x=%2216%22 y=%2222%22 font-size=%2216%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22Arial%22%3EB%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/styles.css?v=20261231080812">
+  <link rel="stylesheet" href="assets/styles.css?v=20261231f">
 </head>
 <body>
   <header class="topbar" id="topbar">
@@ -21,6 +21,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
         <input id="search-input" type="search" placeholder="Search model, series, size…" autocomplete="off" aria-label="Search products">
       </form>
+      <div id="auth-slot" class="auth-slot"></div>
     </div>
   </header>
 
@@ -30,7 +31,7 @@
     <div class="footer__inner">
       <span>Bathroom Collection</span>
       <span class="muted">Product information sourced from manufacturer catalogues. Specifications and colours may vary; please confirm before ordering.</span>
-      <button type="button" class="footer-admin-btn" id="btn-admin-toggle">Admin</button>
+      <button type="button" class="footer-admin-btn" id="btn-admin-toggle">Admin Sign In</button>
     </div>
   </footer>
 
@@ -39,11 +40,12 @@
     <img id="lightbox-img" alt="">
   </div>
 
-  <script src="data/catalog.js?v=20261231080812"></script>
-  <script src="assets/vendor/jszip.min.js?v=20261231080812"></script>
-  <script src="assets/vendor/pptxgen.bundle.js?v=20261231080812"></script>
-  <script src="assets/proposal-ppt.js?v=20261231080812"></script>
-  <script src="assets/github-sync.js?v=20261231080812"></script>
-  <script src="assets/app.js?v=20261231080812"></script>
+  <script src="data/catalog.js?v=20261231f"></script>
+  <script src="assets/vendor/jszip.min.js?v=20261231f"></script>
+  <script src="assets/vendor/pptxgen.bundle.js?v=20261231f"></script>
+  <script src="assets/proposal-ppt.js?v=20261231f"></script>
+  <script src="assets/github-sync.js?v=20261231f"></script>
+  <script type="module" src="assets/cloud-sync.js?v=20261231f"></script>
+  <script src="assets/app.js?v=20261231f"></script>
 </body>
 </html>

@@ -553,3 +553,34 @@ a.chip:hover { background: var(--surface-2); color: var(--ink); }
 @media (max-width: 520px) {
   .gh-modal__grid { grid-template-columns: 1fr; }
 }
+
+/* ---------- Firebase Auth header button & user chip ---------- */
+.auth-slot { display: flex; align-items: center; flex: none; }
+.auth-btn {
+  height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: #fff; color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap;
+  transition: background .18s var(--ease), border-color .18s var(--ease);
+}
+.auth-btn:hover { background: var(--surface); border-color: hsl(220 8% 72%); }
+.auth-user { display: inline-flex; align-items: center; gap: 8px; }
+.auth-avatar {
+  width: 30px; height: 30px; border-radius: 50%; overflow: hidden; flex: none;
+  background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 600;
+  display: grid; place-items: center;
+}
+.auth-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.auth-signout {
+  height: 30px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--line);
+  background: #fff; color: var(--ink-2); font-size: 12px; white-space: nowrap;
+}
+.auth-signout:hover { color: var(--ink); background: var(--surface); }
+
+.sync-banner {
+  margin-top: 16px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 13px; color: var(--ink-2); flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .auth-slot { margin-left: auto; }
+}
