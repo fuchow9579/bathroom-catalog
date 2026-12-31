@@ -232,6 +232,103 @@
     toast('Downloaded catalog.js — replace data/catalog.js on GitHub to publish');
   }
 
+  async function clearAllLocalOverrides() {
+    specOverrides = {};
+    saveJSON('bl_spec_overrides', {});
+    const keys = Object.keys(imgOverrides);
+    for (const k of keys) await deleteOverride(k);
+  }
+
+  function openGitHubTokenModal(onSaved) {
+    let modal = $('#gh-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'gh-modal';
+      modal.className = 'gh-modal';
+      document.body.appendChild(modal);
+    }
+    const existing = ls.getItem('bl_github_token') || '';
+    const repoCfg = Object.assign({ owner: 'fuchow9579', repo: 'bathroom-catalog', branch: 'main' }, loadJSON('bl_github_repo', {}));
+    modal.innerHTML = `<div class="gh-modal__card" role="dialog" aria-modal="true" aria-labelledby="gh-modal-title">
+      <h3 id="gh-modal-title">GitHub Sync Settings</h3>
+      <p class="gh-modal__desc">Save a GitHub <strong>Fine-grained Personal Access Token</strong> (scoped only to <code>${esc(repoCfg.owner)}/${esc(repoCfg.repo)}</code> with <strong>Contents: Read &amp; write</strong>). It stays only in this browser.</p>
+      <div class="gh-modal__grid">
+        <label class="field"><span>OWNER</span><input type="text" id="gh-owner" value="${esc(repoCfg.owner)}"></label>
+        <label class="field"><span>REPOSITORY</span><input type="text" id="gh-repo" value="${esc(repoCfg.repo)}"></label>
+        <label class="field"><span>BRANCH</span><input type="text" id="gh-branch" value="${esc(repoCfg.branch)}"></label>
+        <label class="field field--full"><span>GITHUB TOKEN (PAT)</span><input type="password" id="gh-token" value="${esc(existing)}" placeholder="github_pat_... or ghp_..." autocomplete="off"></label>
+      </div>
+      <div class="gh-modal__actions">
+        ${existing ? `<button type="button" class="img-btn img-btn--ghost" id="gh-token-clear">Remove token</button>` : ''}
+        <span style="margin-left:auto;display:flex;gap:8px">
+          <button type="button" class="img-btn img-btn--ghost" id="gh-modal-cancel">Cancel</button>
+          <button type="button" class="btn-primary" id="gh-modal-save" style="height:34px;padding:0 16px;font-size:13px">Save &amp; continue</button>
+        </span>
+      </div>
+    </div>`;
+    modal.hidden = false;
+    $('#gh-modal-cancel').onclick = () => { modal.hidden = true; };
+    $('#gh-token-clear')?.addEventListener('click', () => {
+      ls.removeItem('bl_github_token');
+      modal.hidden = true;
+      renderAdminBar();
+      toast('GitHub token removed from this browser');
+    });
+    $('#gh-modal-save').onclick = () => {
+      const tok = $('#gh-token').value.trim();
+      const nextRepo = {
+        owner: $('#gh-owner').value.trim() || 'fuchow9579',
+        repo: $('#gh-repo').value.trim() || 'bathroom-catalog',
+        branch: $('#gh-branch').value.trim() || 'main',
+      };
+      if (!tok) { toast('Please paste your GitHub Token'); return; }
+      ls.setItem('bl_github_token', tok);
+      saveJSON('bl_github_repo', nextRepo);
+      modal.hidden = true;
+      renderAdminBar();
+      toast('GitHub settings saved in this browser');
+      if (typeof onSaved === 'function') onSaved();
+    };
+  }
+
+  let isSyncingGitHub = false;
+  async function runGitHubPush() {
+    if (isSyncingGitHub) return;
+    const totalPending = Object.keys(specOverrides).length + Object.keys(imgOverrides).length;
+    if (!totalPending) { toast('No pending changes to push'); return; }
+    const token = ls.getItem('bl_github_token');
+    if (!token) { openGitHubTokenModal(runGitHubPush); return; }
+    const repoCfg = Object.assign({ owner: 'fuchow9579', repo: 'bathroom-catalog', branch: 'main' }, loadJSON('bl_github_repo', {}));
+    if (!confirm(`Push ${totalPending} change${totalPending === 1 ? '' : 's'} to ${repoCfg.owner}/${repoCfg.repo} (${repoCfg.branch}) in ONE commit?\n\nGitHub Pages will update automatically in ~30–60 seconds.`)) return;
+
+    isSyncingGitHub = true;
+    const btn = $('#admin-push-gh');
+    const lbl = $('#admin-bar-label');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await window.pushChangesToGitHub({
+        token,
+        owner: repoCfg.owner,
+        repo: repoCfg.repo,
+        branch: repoCfg.branch,
+        catalog: C,
+        products: P,
+        imgOverrides,
+        specOverrides,
+        onProgress: msg => { if (lbl) lbl.innerHTML = `<strong>Admin Mode</strong> · ${esc(msg)}`; },
+      });
+      await clearAllLocalOverrides();
+      isSyncingGitHub = false;
+      renderAdminBar();
+      toast(`Pushed ${res.summary} to GitHub! Pages updates in ~30–60s.`);
+    } catch (err) {
+      isSyncingGitHub = false;
+      renderAdminBar();
+      alert('GitHub Sync failed:\n' + err.message);
+      console.error(err);
+    }
+  }
+
   function renderAdminBar() {
     const footBtn = $('#btn-admin-toggle');
     if (footBtn) footBtn.textContent = isAdmin ? 'Admin Mode (Active)' : 'Admin';
@@ -248,16 +345,29 @@
     }
     const nSpec = Object.keys(specOverrides).length;
     const nImg = Object.keys(imgOverrides).length;
-    const summary = (nSpec || nImg) ? `${nSpec} spec edit${nSpec === 1 ? '' : 's'} · ${nImg} custom image${nImg === 1 ? '' : 's'}` : 'Editing enabled';
+    const nTotal = nSpec + nImg;
+    const hasToken = !!ls.getItem('bl_github_token');
+    const summary = nTotal ? `${nTotal} pending (${nSpec} spec · ${nImg} img)` : 'No pending changes';
     bar.innerHTML = `<div class="admin-bar__inner">
-      <span class="admin-bar__label"><strong>Admin Mode</strong> · ${esc(summary)}</span>
+      <span class="admin-bar__label" id="admin-bar-label"><strong>Admin Mode</strong> · ${esc(summary)}</span>
       <div class="admin-bar__actions">
-        <button type="button" class="admin-bar__btn" id="admin-export-catalog">Export catalog.js</button>
+        <button type="button" class="admin-bar__btn admin-bar__btn--primary" id="admin-push-gh" ${nTotal && !isSyncingGitHub ? '' : 'disabled'}>Push to GitHub${nTotal ? ` (${nTotal})` : ''}</button>
+        <button type="button" class="admin-bar__btn" id="admin-export-zip" ${nTotal ? '' : 'disabled'}>Export ZIP</button>
+        <button type="button" class="admin-bar__btn" id="admin-gh-settings">${hasToken ? 'Token ✓' : 'GitHub Token'}</button>
         <button type="button" class="admin-bar__btn" id="admin-change-pin">Set PIN</button>
         <button type="button" class="admin-bar__btn admin-bar__btn--exit" id="admin-exit">Exit Admin</button>
       </div>
     </div>`;
-    $('#admin-export-catalog').onclick = exportCatalogJS;
+    $('#admin-push-gh').onclick = runGitHubPush;
+    $('#admin-export-zip').onclick = async () => {
+      try {
+        const res = await window.exportChangesZip({ catalog: C, products: P, imgOverrides, specOverrides });
+        toast(`Exported ${res.fileName} (${res.summary})`);
+      } catch (err) {
+        toast('ZIP export failed: ' + err.message);
+      }
+    };
+    $('#admin-gh-settings').onclick = () => openGitHubTokenModal();
     $('#admin-change-pin').onclick = () => {
       const next = prompt('Enter new Admin passcode (saved in this browser):', '');
       if (next && next.trim()) { ls.setItem('bl_admin_pin', next.trim()); toast('Admin passcode updated'); }
