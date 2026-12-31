@@ -1254,21 +1254,17 @@
           </label>
         </div>
         <details class="proposal-more">
-          <summary>More template fields (Origin, Supplier, Address, Fax)</summary>
+          <summary>More template fields (Supplier, Address, Fax)</summary>
           <div class="proposal-meta-grid" style="margin-top:12px">
-            <label class="field">
-              <span>ORIGIN</span>
-              <input type="text" id="meta-origin" value="${esc(proposalMeta.origin)}" placeholder="e.g. Japan / PRC (optional)">
-            </label>
-            <label class="field">
-              <span>FAX</span>
-              <input type="text" id="meta-fax" value="${esc(proposalMeta.fax)}" placeholder="N/A">
-            </label>
             <label class="field">
               <span>SUPPLIER</span>
               <input type="text" id="meta-supplier" value="${esc(proposalMeta.supplier)}">
             </label>
             <label class="field">
+              <span>FAX</span>
+              <input type="text" id="meta-fax" value="${esc(proposalMeta.fax)}" placeholder="N/A">
+            </label>
+            <label class="field field--full">
               <span>ADDRESS</span>
               <input type="text" id="meta-address" value="${esc(proposalMeta.address)}">
             </label>
@@ -1350,7 +1346,7 @@
     }));
 
     // Proposal meta fields
-    ['contact', 'tel', 'origin', 'fax', 'supplier', 'address'].forEach(k => {
+    ['contact', 'tel', 'fax', 'supplier', 'address'].forEach(k => {
       const el = $('#meta-' + k);
       if (el) el.addEventListener('input', () => {
         proposalMeta[k] = el.value;

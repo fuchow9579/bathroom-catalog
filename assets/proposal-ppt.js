@@ -150,7 +150,7 @@
       const desc = (p.name || p.type || '').toUpperCase();
       const originVal = (originText !== undefined && originText !== '')
         ? originText
-        : ((p.attrs && p.attrs.Origin) || meta.origin || '');
+        : ((p.attrs && p.attrs.Origin) || '');
       const finish = (finishText !== undefined && finishText !== '')
         ? finishText
         : (p.attrs && p.attrs.Colour ? p.attrs.Colour : 'Please refer to the photo');
