@@ -126,6 +126,52 @@
     toastTimer = setTimeout(() => el.classList.remove('is-show'), 2800);
   }
 
+  /* ---------- Proposal Builder state (persisted in localStorage) ---------- */
+  const ls = (() => {
+    try { localStorage.setItem('_t', '1'); localStorage.removeItem('_t'); return localStorage; }
+    catch { const m = {}; return { getItem: k => m[k] ?? null, setItem: (k, v) => { m[k] = v; }, removeItem: k => { delete m[k]; } }; }
+  })();
+  const loadJSON = (k, fallback) => { try { const v = ls.getItem(k); return v ? JSON.parse(v) : fallback; } catch { return fallback; } };
+  const saveJSON = (k, v) => { try { ls.setItem(k, JSON.stringify(v)); } catch {} };
+
+  let proposalIds = loadJSON('bl_proposal_ids', []).filter(id => byId[id]);
+  let detailSpecs = loadJSON('bl_detailed_specs', {});
+  let finishOverrides = loadJSON('bl_finish_overrides', {});
+  let proposalMeta = Object.assign({
+    contact: 'Charles Chow',
+    tel: '95793732',
+    origin: '',
+    supplier: 'VSC Building Products Co. Ltd',
+    address: '41 Lockhart Road, East Town Building, Wan Chai',
+    fax: 'N/A',
+  }, loadJSON('bl_proposal_meta', {}));
+
+  const inProposal = id => proposalIds.includes(id);
+  function toggleProposal(id) {
+    if (inProposal(id)) {
+      proposalIds = proposalIds.filter(x => x !== id);
+      saveJSON('bl_proposal_ids', proposalIds);
+      renderNav(parseHash().parts[0], parseHash().parts[1]);
+      return false;
+    }
+    proposalIds.push(id);
+    saveJSON('bl_proposal_ids', proposalIds);
+    renderNav(parseHash().parts[0], parseHash().parts[1]);
+    return true;
+  }
+  const getDetailSpec = id => detailSpecs[id] || '';
+  function setDetailSpec(id, val) {
+    if (val.trim()) detailSpecs[id] = val;
+    else delete detailSpecs[id];
+    saveJSON('bl_detailed_specs', detailSpecs);
+  }
+  const getFinish = p => (finishOverrides[p.id] !== undefined ? finishOverrides[p.id] : (p.attrs && p.attrs.Colour ? p.attrs.Colour : 'Please refer to the photo'));
+  function setFinish(id, val) {
+    finishOverrides[id] = val;
+    saveJSON('bl_finish_overrides', finishOverrides);
+  }
+  function saveProposalMeta() { saveJSON('bl_proposal_meta', proposalMeta); }
+
   /* ---------- UI state (persisted across re-renders) ---------- */
   let keepScroll = false;
   let drawerOpen = false;
@@ -153,6 +199,7 @@
     else if (a === 'c' && catBySlug[b]) { renderCategory(catBySlug[b], q); title = `${catBySlug[b].name} — ${title}`; }
     else if (a === 'brand' && brandBySlug[b]) { renderBrand(brandBySlug[b], q); title = `${brandBySlug[b].name} — ${title}`; }
     else if (a === 'search') { renderSearch(q); title = `Search — ${title}`; }
+    else if (a === 'proposal') { renderProposal(); title = `Proposal Builder — ${title}`; }
     else if (a === 'p' && byId[b]) { renderProduct(byId[b]); title = `${byId[b].brand} ${byId[b].code} — ${title}`; }
     else { app.innerHTML = `<div class="wrap empty"><b>Page not found</b><a href="#/">Back to catalogue</a></div>`; }
     document.title = title;
@@ -161,9 +208,11 @@
   }
 
   function renderNav(a, b) {
+    const countBadge = proposalIds.length ? `<span class="nav-badge">${proposalIds.length}</span>` : '';
     $('#mainnav').innerHTML = C.categories.map(c =>
       `<a id="nav-${c.id}" href="#/c/${c.id}" class="${a === 'c' && b === c.id ? 'is-active' : ''}">${esc(c.name)}</a>`).join('') +
-      `<a id="nav-brands" href="#/" data-scroll="brands" class="${a === 'brand' ? 'is-active' : ''}">Brands</a>`;
+      `<a id="nav-brands" href="#/" data-scroll="brands" class="${a === 'brand' ? 'is-active' : ''}">Brands</a>` +
+      `<a id="nav-proposal" href="#/proposal" class="nav-proposal ${a === 'proposal' ? 'is-active' : ''}">Proposal${countBadge}</a>`;
   }
 
   /* ---------- shared pieces ---------- */
@@ -629,6 +678,8 @@
     const drawingSrc = drawingOf(p);
     const hasCustomPhoto = !!imgOverrides['photo:' + p.id];
     const hasCustomDrawing = !!imgOverrides['drawing:' + p.id];
+    const added = inProposal(p.id);
+    const savedDetail = getDetailSpec(p.id);
 
     app.innerHTML = `<div class="wrap">
       <nav class="crumbs"><a href="#/">Home</a><span aria-hidden="true">/</span><a href="#/c/${cat.id}">${esc(cat.name)}</a><span aria-hidden="true">/</span><a href="#/c/${cat.id}?type=${type.id}">${esc(type.name)}</a><span aria-hidden="true">/</span><span>${esc(p.code)}</span></nav>
@@ -648,6 +699,10 @@
           <div class="pdp__brand"><a href="#/brand/${slug(p.brand)}">${esc(p.brand)}</a>${seriesDisplay ? `<em>${esc(seriesDisplay)}</em>` : ''}</div>
           <h1>${esc(p.code)}</h1>
           <div class="pdp__name">${esc(p.name)}</div>
+          <div class="pdp__actions">
+            <button type="button" class="btn-primary ${added ? 'is-added' : ''}" id="btn-toggle-proposal">${added ? 'In Proposal ✓' : '+ Add to Proposal'}</button>
+            ${added ? `<a href="#/proposal" class="pdp__proposal-link">Open Proposal →</a>` : ''}
+          </div>
           <h2>Specifications</h2>
           <table class="spec"><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>
           ${p.variants ? `<h2>Variants</h2><ul class="notes">${p.variants.map(v => `<li>${esc(v)}</li>`).join('')}</ul>` : ''}
@@ -655,6 +710,13 @@
           <p class="source">Source: ${esc(p.source)}${p.officialUrl ? ` · <a href="${esc(p.officialUrl)}" target="_blank" rel="noopener noreferrer">TOTO HK Official Page ↗</a>` : ''}</p>
         </div>
       </article>
+      <section class="pdp-detailed-specs">
+        <div class="section-head">
+          <h2>Detailed specifications</h2>
+          <span class="spec-saved" id="detail-spec-status">${savedDetail ? 'Saved' : 'Included in Proposal PowerPoint'}</span>
+        </div>
+        <textarea id="detail-spec-input" class="detail-textarea" rows="5" placeholder="Type detailed specifications here (e.g. Full flush 4.5L / Half flush 3L, WSD approval no., special installation notes…)">${esc(savedDetail)}</textarea>
+      </section>
       <section class="pdp-drawing">
         <div class="section-head">
           <h2>Technical Drawing</h2>
@@ -673,6 +735,25 @@
       </section>
       ${related.length ? `<div class="section-head"><h2>More ${esc(type.name)}</h2><a href="#/c/${cat.id}?type=${type.id}">View all</a></div>${grid(related)}` : ''}
     </div>`;
+
+    const propBtn = $('#btn-toggle-proposal');
+    propBtn.addEventListener('click', () => {
+      const nowAdded = toggleProposal(p.id);
+      toast(nowAdded ? `Added ${p.code} to Proposal` : `Removed ${p.code} from Proposal`);
+      renderProduct(p);
+    });
+
+    const dsInput = $('#detail-spec-input');
+    const dsStatus = $('#detail-spec-status');
+    let dsTimer;
+    dsInput.addEventListener('input', () => {
+      dsStatus.textContent = 'Saving…';
+      clearTimeout(dsTimer);
+      dsTimer = setTimeout(() => {
+        setDetailSpec(p.id, dsInput.value);
+        dsStatus.textContent = 'Saved';
+      }, 220);
+    });
 
     const im = $('#pdp-image');
     if (photoSrc) im.addEventListener('click', () => openLightbox(photoSrc, p.code));
@@ -715,6 +796,238 @@
     });
 
     window.scrollTo(0, 0);
+  }
+
+  /* ---------- Proposal Builder ---------- */
+  let proposalSearch = '';
+  function renderProposal() {
+    const selected = proposalIds.map(id => byId[id]).filter(Boolean);
+    const terms = proposalSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = terms.length
+      ? P.map(p => [p, score(p, terms)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0])
+      : [];
+
+    app.innerHTML = `<div class="wrap proposal-page">
+      <nav class="crumbs"><a href="#/">Home</a><span aria-hidden="true">/</span><span>Proposal Builder</span></nav>
+      <div class="page-head">
+        <div>
+          <h1>Proposal Builder</h1>
+          <p>Search and add products, edit detailed specifications, and export a formatted PowerPoint specification sheet.</p>
+        </div>
+        <div class="proposal-head-actions">
+          ${selected.length ? `<button type="button" class="img-btn img-btn--ghost" id="btn-clear-proposal">Clear list</button>` : ''}
+          <button type="button" class="btn-primary" id="btn-export-pptx" ${selected.length ? '' : 'disabled'}>Export PowerPoint (.pptx)${selected.length ? ` · ${plural(selected.length, 'slide')}` : ''}</button>
+        </div>
+      </div>
+
+      <section class="proposal-card">
+        <h2>1. Search &amp; add products</h2>
+        <div class="proposal-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input type="search" id="proposal-search-input" value="${esc(proposalSearch)}" placeholder="Type model code or name (e.g. CW7, L4724E, NEOREST)…" autocomplete="off" aria-label="Search products to add to proposal">
+        </div>
+        <div class="proposal-results" id="proposal-results">
+          ${terms.length
+            ? (matches.length
+                ? matches.map(p => {
+                    const isIn = inProposal(p.id);
+                    const img = photoOf(p);
+                    return `<div class="proposal-hit">
+                      <a href="#/p/${p.id}" class="proposal-hit__thumb">${img ? `<img src="${esc(img)}" alt="${esc(p.code)}">` : ''}</a>
+                      <div class="proposal-hit__info">
+                        <div class="proposal-hit__code">${esc(p.brand)} · <strong>${esc(p.code)}</strong></div>
+                        <div class="proposal-hit__name">${esc(p.name)}</div>
+                      </div>
+                      <button type="button" class="img-btn ${isIn ? 'img-btn--added' : ''}" data-quick-add="${esc(p.id)}">${isIn ? 'Added ✓' : '+ Add'}</button>
+                    </div>`;
+                  }).join('')
+                : `<p class="muted" style="font-size:13.5px;margin:12px 0 0">No products match “${esc(proposalSearch)}”.</p>`)
+            : `<p class="muted" style="font-size:13.5px;margin:10px 0 0">Try typing <strong>CW7</strong> or <strong>L4724E</strong> to quickly add models to your proposal.</p>`}
+        </div>
+      </section>
+
+      <section class="proposal-card">
+        <h2>2. Contact &amp; PowerPoint details</h2>
+        <div class="proposal-meta-grid">
+          <label class="field">
+            <span>CONTACT</span>
+            <input type="text" id="meta-contact" value="${esc(proposalMeta.contact)}" placeholder="Contact name">
+          </label>
+          <label class="field">
+            <span>TEL.</span>
+            <input type="text" id="meta-tel" value="${esc(proposalMeta.tel)}" placeholder="Phone number">
+          </label>
+        </div>
+        <details class="proposal-more">
+          <summary>More template fields (Origin, Supplier, Address, Fax)</summary>
+          <div class="proposal-meta-grid" style="margin-top:12px">
+            <label class="field">
+              <span>ORIGIN</span>
+              <input type="text" id="meta-origin" value="${esc(proposalMeta.origin)}" placeholder="e.g. Japan / PRC (optional)">
+            </label>
+            <label class="field">
+              <span>FAX</span>
+              <input type="text" id="meta-fax" value="${esc(proposalMeta.fax)}" placeholder="N/A">
+            </label>
+            <label class="field">
+              <span>SUPPLIER</span>
+              <input type="text" id="meta-supplier" value="${esc(proposalMeta.supplier)}">
+            </label>
+            <label class="field">
+              <span>ADDRESS</span>
+              <input type="text" id="meta-address" value="${esc(proposalMeta.address)}">
+            </label>
+          </div>
+        </details>
+      </section>
+
+      <section class="proposal-list-section">
+        <div class="section-head" style="margin-top:34px">
+          <h2>3. Selected products (${selected.length})</h2>
+          <span class="muted" style="font-size:13px">Each item generates 1 slide · DIMENSION stays “As per drawing”</span>
+        </div>
+        ${selected.length
+          ? `<div class="proposal-items">
+              ${selected.map((p, idx) => {
+                const img = photoOf(p);
+                const drw = drawingOf(p);
+                const fin = getFinish(p);
+                const det = getDetailSpec(p.id);
+                return `<div class="proposal-item" data-item-id="${esc(p.id)}">
+                  <div class="proposal-item__head">
+                    <span class="proposal-item__idx">${idx + 1}</span>
+                    <a href="#/p/${p.id}" class="proposal-item__thumb">${img ? `<img src="${esc(img)}" alt="${esc(p.code)}">` : ''}</a>
+                    <div class="proposal-item__title">
+                      <div class="card__eyebrow">${esc(p.brand)}${p.series ? ` · <em>${esc(p.series)}</em>` : ''}</div>
+                      <a href="#/p/${p.id}" class="proposal-item__code">${esc(p.code)}</a>
+                      <div class="proposal-item__desc">DESCRIPTION: <strong>${esc(p.name.toUpperCase())}</strong></div>
+                      <div class="proposal-item__badges">
+                        <span class="chip">${drw ? 'Drawing ready ✓' : 'No drawing'}</span>
+                        <span class="chip">Dimension: As per drawing</span>
+                      </div>
+                    </div>
+                    <div class="proposal-item__controls">
+                      <button type="button" class="icon-btn" data-move-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move up" aria-label="Move up">↑</button>
+                      <button type="button" class="icon-btn" data-move-down="${idx}" ${idx === selected.length - 1 ? 'disabled' : ''} title="Move down" aria-label="Move down">↓</button>
+                      <button type="button" class="icon-btn icon-btn--del" data-remove-id="${esc(p.id)}" title="Remove" aria-label="Remove">×</button>
+                    </div>
+                  </div>
+                  <div class="proposal-item__fields">
+                    <label class="field">
+                      <span>FINISH / COLOUR</span>
+                      <input type="text" data-finish-id="${esc(p.id)}" value="${esc(fin)}" placeholder="Please refer to the photo">
+                    </label>
+                    <label class="field field--full">
+                      <span>DETAILED SPECIFICATIONS</span>
+                      <textarea rows="3" data-detail-id="${esc(p.id)}" placeholder="Enter detailed specifications for this slide…">${esc(det)}</textarea>
+                    </label>
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>`
+          : `<div class="pdp-drawing__empty" style="margin-top:12px">Your proposal list is empty. Search above (e.g. <strong>CW7</strong> or <strong>L4724E</strong>) or click <strong>+ Add to Proposal</strong> on any product page.</div>`}
+      </section>
+    </div>`;
+
+    // Quick-add search
+    const psInput = $('#proposal-search-input');
+    let psTimer;
+    psInput.addEventListener('input', () => {
+      proposalSearch = psInput.value;
+      clearTimeout(psTimer);
+      psTimer = setTimeout(() => {
+        const pos = psInput.selectionStart;
+        keepScroll = true;
+        renderProposal();
+        const el2 = $('#proposal-search-input');
+        if (el2) { el2.focus(); el2.setSelectionRange(pos, pos); }
+      }, 150);
+    });
+
+    app.querySelectorAll('[data-quick-add]').forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.dataset.quickAdd;
+      const added = toggleProposal(id);
+      toast(added ? `Added ${byId[id].code}` : `Removed ${byId[id].code}`);
+      keepScroll = true;
+      renderProposal();
+      const el2 = $('#proposal-search-input');
+      if (el2) el2.focus();
+    }));
+
+    // Proposal meta fields
+    ['contact', 'tel', 'origin', 'fax', 'supplier', 'address'].forEach(k => {
+      const el = $('#meta-' + k);
+      if (el) el.addEventListener('input', () => {
+        proposalMeta[k] = el.value;
+        saveProposalMeta();
+      });
+    });
+
+    // Item inline edits
+    app.querySelectorAll('[data-finish-id]').forEach(el => el.addEventListener('input', () => {
+      setFinish(el.dataset.finishId, el.value);
+    }));
+    app.querySelectorAll('[data-detail-id]').forEach(el => el.addEventListener('input', () => {
+      setDetailSpec(el.dataset.detailId, el.value);
+    }));
+
+    // Reorder / remove
+    app.querySelectorAll('[data-move-up]').forEach(btn => btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.moveUp);
+      if (i > 0) {
+        [proposalIds[i - 1], proposalIds[i]] = [proposalIds[i], proposalIds[i - 1]];
+        saveJSON('bl_proposal_ids', proposalIds);
+        keepScroll = true; renderProposal();
+      }
+    }));
+    app.querySelectorAll('[data-move-down]').forEach(btn => btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.moveDown);
+      if (i < proposalIds.length - 1) {
+        [proposalIds[i], proposalIds[i + 1]] = [proposalIds[i + 1], proposalIds[i]];
+        saveJSON('bl_proposal_ids', proposalIds);
+        keepScroll = true; renderProposal();
+      }
+    }));
+    app.querySelectorAll('[data-remove-id]').forEach(btn => btn.addEventListener('click', () => {
+      toggleProposal(btn.dataset.removeId);
+      keepScroll = true; renderProposal();
+    }));
+
+    $('#btn-clear-proposal')?.addEventListener('click', () => {
+      proposalIds = [];
+      saveJSON('bl_proposal_ids', proposalIds);
+      renderNav('proposal', '');
+      renderProposal();
+      toast('Proposal list cleared');
+    });
+
+    // Export PPTX
+    $('#btn-export-pptx')?.addEventListener('click', async () => {
+      const btn = $('#btn-export-pptx');
+      if (!selected.length) return;
+      btn.disabled = true;
+      const origText = btn.textContent;
+      try {
+        const items = selected.map(p => ({
+          product: p,
+          detailText: getDetailSpec(p.id),
+          finishText: getFinish(p),
+        }));
+        const fileName = await window.exportProposalPPTX(
+          items,
+          proposalMeta,
+          async (p) => ({ photoSrc: photoOf(p), drawingSrc: drawingOf(p) }),
+          (i, total, code) => { btn.textContent = `Building ${i}/${total}: ${code}…`; }
+        );
+        toast(`Exported ${fileName}`);
+      } catch (err) {
+        toast('Export failed: ' + err.message);
+        console.error(err);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    });
   }
 
   /* ---------- lightbox ---------- */
