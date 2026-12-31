@@ -1,6 +1,6 @@
 /* Updated via Bathroom Library Admin Mode */
 window.CATALOG = {
- "generated": "20261231101725",
+ "generated": "20261231112531",
  "brands": [
   {
    "id": "toto",
@@ -4018,6 +4018,24 @@ window.CATALOG = {
    "drawing": "images/toto/drawings/toto_tcf33320gaa.png",
    "officialUrl": "https://hk.toto.com/en/product/washlet/TCF33320GAA-NW1",
    "seriesGroup": "WASHLET"
+  },
+  {
+   "id": "toto-123",
+   "brand": "TOTO",
+   "code": "123",
+   "name": "123",
+   "category": "Toilets",
+   "type": "Smart Toilet",
+   "series": "123",
+   "seriesGroup": "123",
+   "specs": [
+    "123"
+   ],
+   "attrs": {
+    "Origin": "123"
+   },
+   "image": null,
+   "source": "Admin added"
   }
  ]
 };
