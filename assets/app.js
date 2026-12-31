@@ -1252,8 +1252,9 @@
       <section class="pdp-detailed-specs">
         <div class="section-head">
           <h2>Detailed specifications</h2>
-          <span class="spec-saved" id="detail-spec-status">${savedDetail ? 'Saved' : 'Personal note · included in your Proposal PowerPoint'}</span>
+          <span class="spec-saved" id="detail-spec-status">${cloudUser ? `Synced to cloud · ${esc(cloudUser.email || '')}` : 'Local only · Sign in with Google to save across devices'}</span>
         </div>
+        <p class="detail-hint">Text entered below will appear <strong>directly in the exported PowerPoint &amp; PDF</strong> (under <strong>DETAILED SPECIFICATIONS</strong>).</p>
         <textarea id="detail-spec-input" class="detail-textarea" rows="5" placeholder="Type detailed specifications here (e.g. Full flush 4.5L / Half flush 3L, WSD approval no., special installation notes…)">${esc(savedDetail)}</textarea>
       </section>
       <section class="pdp-drawing">
@@ -1434,14 +1435,22 @@
         </div>
         <div class="proposal-head-actions">
           ${selected.length ? `<button type="button" class="img-btn img-btn--ghost" id="btn-clear-proposal">Clear list</button>` : ''}
+          <button type="button" class="img-btn img-btn--export" id="btn-export-pdf" ${selected.length ? '' : 'disabled'}>Export PDF (.pdf)${selected.length ? ` · ${plural(selected.length, 'page')}` : ''}</button>
           <button type="button" class="btn-primary" id="btn-export-pptx" ${selected.length ? '' : 'disabled'}>Export PowerPoint (.pptx)${selected.length ? ` · ${plural(selected.length, 'slide')}` : ''}</button>
         </div>
       </div>
 
-      <div class="sync-banner">
-        <span id="proposal-sync-text">${cloudUser ? `Synced to cloud · ${esc(cloudUser.email || '')}` : 'Local only · Sign in with Google to sync your Proposal & Detailed specifications across devices.'}</span>
-        ${cloudUser ? '' : `<button type="button" class="img-btn" id="btn-proposal-signin" style="height:28px;padding:0 12px;font-size:12px">Sign in with Google</button>`}
-      </div>
+      ${cloudUser
+        ? `<div class="sync-banner sync-banner--ok">
+            <span id="proposal-sync-text">Synced to cloud · ${esc(cloudUser.email || '')}</span>
+          </div>`
+        : `<div class="sync-banner sync-banner--warn" role="alert">
+            <div class="sync-banner__copy">
+              <strong class="sync-banner__title">⚠ Sign in with Google to save your specifications</strong>
+              <p id="proposal-sync-text">Without signing in, your Detailed specifications, Contact details, and selected items are only saved in this browser and will not appear on other devices.</p>
+            </div>
+            <button type="button" class="btn-primary sync-banner__btn" id="btn-proposal-signin">Sign in with Google</button>
+          </div>`}
 
       <section class="proposal-card">
         <h2>1. Search &amp; add products</h2>
@@ -1626,6 +1635,35 @@
       renderNav('proposal', '');
       renderProposal();
       toast('Proposal list cleared');
+    });
+
+    // Export PDF
+    $('#btn-export-pdf')?.addEventListener('click', async () => {
+      const btn = $('#btn-export-pdf');
+      if (!selected.length) return;
+      btn.disabled = true;
+      const origText = btn.textContent;
+      try {
+        const items = selected.map(p => ({
+          product: p,
+          detailText: getDetailSpec(p.id),
+          finishText: getFinish(p),
+          originText: (p.attrs && p.attrs.Origin) || '',
+        }));
+        const fileName = await window.exportProposalPDF(
+          items,
+          proposalMeta,
+          async (p) => ({ photoSrc: photoOf(p), drawingSrc: drawingOf(p) }),
+          (i, total, code) => { btn.textContent = `Building ${i}/${total}: ${code}…`; }
+        );
+        toast(`Exported ${fileName}`);
+      } catch (err) {
+        toast('PDF export failed: ' + err.message);
+        console.error(err);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     });
 
     // Export PPTX

@@ -267,4 +267,270 @@
     await pptx.writeFile({ fileName });
     return fileName;
   };
+
+  /* ---------- Client-side PDF exporter (mirrors exact 7.5" x 10.835" PPTX layout) ---------- */
+  function loadHtmlImage(src) {
+    return new Promise((resolve) => {
+      if (!src) return resolve(null);
+      const img = new Image();
+      if (/^https?:/i.test(src)) img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  function wrapCanvasText(ctx, text, maxWidth) {
+    const out = [];
+    const rawLines = String(text || '').split('\n');
+    for (const raw of rawLines) {
+      if (!raw) { out.push(''); continue; }
+      let line = '';
+      for (const ch of raw) {
+        const test = line + ch;
+        if (ctx.measureText(test).width > maxWidth && line) {
+          // break on last space if ASCII word
+          const sp = line.lastIndexOf(' ');
+          if (sp > 0 && /[\x20-\x7e]/.test(ch)) {
+            out.push(line.slice(0, sp));
+            line = line.slice(sp + 1) + ch;
+          } else {
+            out.push(line);
+            line = ch;
+          }
+        } else {
+          line = test;
+        }
+      }
+      if (line) out.push(line);
+    }
+    return out;
+  }
+
+  window.exportProposalPDF = async function exportProposalPDF(items, meta, getAssets, onProgress) {
+    const jsPDFCtor = window.jspdf && window.jspdf.jsPDF;
+    if (typeof jsPDFCtor !== 'function') {
+      throw new Error('jsPDF library failed to load.');
+    }
+
+    const PAGE_W = 7.5;
+    const PAGE_H = 10.835;
+    const DPI = 200;
+    const px = n => n * DPI;
+
+    const pdf = new jsPDFCtor({
+      orientation: 'portrait',
+      unit: 'in',
+      format: [PAGE_W, PAGE_H],
+      compress: true,
+    });
+
+    const companyLogo = await loadHtmlImage('assets/company-logo.jpg');
+    const logoCache = {};
+    const getLogo = async (brand) => {
+      const key = String(brand || '').toLowerCase();
+      if (logoCache[key] !== undefined) return logoCache[key];
+      logoCache[key] = key === 'toto' ? await loadHtmlImage('assets/brand-toto-logo.jpg') : null;
+      return logoCache[key];
+    };
+
+    const X = 0.25;
+    const Y = 1.42;
+    const W_LABEL = 1.33;
+    const W_VAL = 2.02;
+    const W_LEFT = W_LABEL + W_VAL;
+    const W_RIGHT = 3.65;
+    const W_TOTAL = W_LEFT + W_RIGHT;
+
+    const rowH = [0.42, 0.27, 0.27, 1.68, 0.42, 0.42, 0.38, 0.42, 0.44, 0.27, 0.27, 0.27];
+    const upperH = rowH.reduce((a, b) => a + b, 0);
+    const drawH = 3.30;
+    const FONT = '"Times New Roman", "Noto Serif TC", "PingFang TC", Georgia, serif';
+
+    for (let i = 0; i < items.length; i++) {
+      const { product: p, detailText, finishText, originText } = items[i];
+      if (onProgress) onProgress(i + 1, items.length, p.code);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(px(PAGE_W));
+      canvas.height = Math.round(px(PAGE_H));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // 0. Company Logo (top left)
+      if (companyLogo) {
+        const cb = fitBox(companyLogo.naturalWidth, companyLogo.naturalHeight, 0.25, 0.12, 1.00, 1.08);
+        ctx.drawImage(companyLogo, px(cb.x), px(cb.y), px(cb.w), px(cb.h));
+      }
+
+      // 1. Brand Logo (top right)
+      const logo = await getLogo(p.brand);
+      if (logo) {
+        const lb = fitBox(logo.naturalWidth, logo.naturalHeight, 5.20, 0.30, 2.05, 0.56);
+        ctx.drawImage(logo, px(lb.x), px(lb.y), px(lb.w), px(lb.h));
+      } else {
+        ctx.fillStyle = '#0f2f6b';
+        ctx.font = `bold ${Math.round(px(0.30))}px Arial, sans-serif`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(p.brand || '').toUpperCase(), px(7.25), px(0.58));
+      }
+
+      // 2. Centered title
+      ctx.fillStyle = '#000000';
+      ctx.font = `bold ${Math.round(px(12 / 72))}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FINISH & MATERIAL SPECIFICATIONS', px(3.75), px(1.23));
+
+      // 3. Draw table borders
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = Math.max(1.5, px(0.75 / 72));
+      ctx.strokeRect(px(X), px(Y), px(W_TOTAL), px(upperH + drawH));
+
+      // Vertical dividers
+      ctx.beginPath();
+      ctx.moveTo(px(X + W_LEFT), px(Y));
+      ctx.lineTo(px(X + W_LEFT), px(Y + upperH));
+      ctx.stroke();
+
+      // Draw row contents
+      const desc = (p.name || p.type || '').toUpperCase();
+      const originVal = (originText !== undefined && originText !== '')
+        ? originText
+        : ((p.attrs && p.attrs.Origin) || '');
+      const finish = (finishText !== undefined && finishText !== '')
+        ? finishText
+        : (p.attrs && p.attrs.Colour ? p.attrs.Colour : 'Please refer to the photo');
+
+      const rowDefs = [
+        { label: 'DESCRIPTION', val: desc },
+        { label: 'ITEM CODE', val: '' },
+        { label: 'ORIGIN', val: originVal },
+        { merged: true, title: 'DETAILED SPECIFICATIONS:', val: (detailText || '').trim() },
+        { label: 'MODEL NO.', val: p.code || '', boldVal: true },
+        { label: 'FINISH /\nCOLOUR', val: finish },
+        { label: 'DIMENSION\n(mm)', val: 'As per drawing' },
+        { label: 'SUPPLIER', val: meta.supplier || 'VSC Building Products Co. Ltd' },
+        { label: 'ADDRESS', val: meta.address || '41 Lockhart Road, East Town Building, Wan Chai', small: true },
+        { label: 'CONTACT', val: meta.contact || '' },
+        { label: 'TEL.', val: meta.tel || '' },
+        { label: 'FAX', val: meta.fax || 'N/A' },
+      ];
+
+      let cy = Y;
+      ctx.textAlign = 'left';
+      for (let r = 0; r < rowDefs.length; r++) {
+        const rh = rowH[r];
+        const def = rowDefs[r];
+
+        if (r > 0) {
+          ctx.beginPath();
+          ctx.moveTo(px(X), px(cy));
+          ctx.lineTo(px(X + W_LEFT), px(cy));
+          ctx.stroke();
+        }
+        if (!def.merged) {
+          ctx.beginPath();
+          ctx.moveTo(px(X + W_LABEL), px(cy));
+          ctx.lineTo(px(X + W_LABEL), px(cy + rh));
+          ctx.stroke();
+
+          // Label
+          const lFontPt = 9.5;
+          const lSize = px(lFontPt / 72);
+          ctx.fillStyle = '#000000';
+          ctx.font = `normal ${Math.round(lSize)}px ${FONT}`;
+          ctx.textBaseline = 'middle';
+          const lLines = wrapCanvasText(ctx, def.label, px(W_LABEL - 0.14));
+          const lStep = lSize * 1.2;
+          const lStartY = px(cy + rh / 2) - ((lLines.length - 1) * lStep) / 2;
+          lLines.forEach((ln, li) => ctx.fillText(ln, px(X + 0.08), lStartY + li * lStep));
+
+          // Value
+          const vFontPt = def.small ? 9.2 : 9.8;
+          const vSize = px(vFontPt / 72);
+          ctx.font = `${def.boldVal ? 'bold' : 'normal'} ${Math.round(vSize)}px ${FONT}`;
+          const vLines = wrapCanvasText(ctx, def.val, px(W_VAL - 0.14));
+          const vStep = vSize * 1.22;
+          const vStartY = px(cy + rh / 2) - ((vLines.length - 1) * vStep) / 2;
+          vLines.slice(0, 3).forEach((ln, li) => ctx.fillText(ln, px(X + W_LABEL + 0.08), vStartY + li * vStep));
+        } else {
+          // Merged DETAILED SPECIFICATIONS cell
+          const tSize = px(10.2 / 72);
+          const bSize = px(9.6 / 72);
+          ctx.fillStyle = '#000000';
+          ctx.textBaseline = 'top';
+          ctx.font = `bold ${Math.round(tSize)}px ${FONT}`;
+          ctx.fillText(def.title, px(X + 0.08), px(cy + 0.08));
+          if (def.val) {
+            ctx.font = `normal ${Math.round(bSize)}px ${FONT}`;
+            const bLines = wrapCanvasText(ctx, def.val, px(W_LEFT - 0.16));
+            const bStep = bSize * 1.28;
+            let ty = px(cy + 0.08) + tSize * 1.45;
+            const maxY = px(cy + rh - 0.08);
+            for (const ln of bLines) {
+              if (ty + bSize > maxY) break;
+              ctx.fillText(ln, px(X + 0.08), ty);
+              ty += bStep;
+            }
+          }
+        }
+        cy += rh;
+      }
+
+      // Horizontal divider above drawing box
+      const drawY = Y + upperH;
+      ctx.beginPath();
+      ctx.moveTo(px(X), px(drawY));
+      ctx.lineTo(px(X + W_TOTAL), px(drawY));
+      ctx.stroke();
+
+      // 4. Product photo (right cell)
+      const assets = await getAssets(p);
+      const photo = await loadHtmlImage(assets.photoSrc);
+      if (photo) {
+        const pad = 0.28;
+        const pb = fitBox(photo.naturalWidth, photo.naturalHeight, X + W_LEFT + pad, Y + pad, W_RIGHT - pad * 2, upperH - pad * 2);
+        ctx.drawImage(photo, px(pb.x), px(pb.y), px(pb.w), px(pb.h));
+      } else {
+        ctx.fillStyle = '#888888';
+        ctx.font = `normal ${Math.round(px(10 / 72))}px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('No product photo', px(X + W_LEFT + W_RIGHT / 2), px(Y + upperH / 2));
+      }
+
+      // 5. Technical drawing (bottom full-width cell)
+      const drawing = await loadHtmlImage(assets.drawingSrc);
+      if (drawing) {
+        const pad = 0.16;
+        const db = fitBox(drawing.naturalWidth, drawing.naturalHeight, X + pad, drawY + pad, W_TOTAL - pad * 2, drawH - pad * 2);
+        ctx.drawImage(drawing, px(db.x), px(db.y), px(db.w), px(db.h));
+      } else {
+        ctx.fillStyle = '#888888';
+        ctx.font = `normal ${Math.round(px(10 / 72))}px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Technical drawing not available', px(X + W_TOTAL / 2), px(drawY + drawH / 2));
+      }
+
+      // 6. Footer note
+      ctx.fillStyle = '#000000';
+      ctx.font = `normal ${Math.round(px(9.5 / 72))}px ${FONT}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Note: All recommended installation dimension are for reference only', px(X), px(drawY + drawH + 0.30));
+
+      if (i > 0) pdf.addPage([PAGE_W, PAGE_H], 'portrait');
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, PAGE_W, PAGE_H, undefined, 'FAST');
+    }
+
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const fileName = `Proposal_Specifications_${stamp}.pdf`;
+    pdf.save(fileName);
+    return fileName;
+  };
 })();

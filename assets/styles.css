@@ -599,3 +599,27 @@ a.chip:hover { background: var(--surface-2); color: var(--ink); }
 .img-btn--danger:hover { background: hsl(0 80% 97%); border-color: hsl(0 65% 70%); color: hsl(0 72% 36%); }
 .proposal-card__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .proposal-card__head h2 { margin-bottom: 0; }
+
+/* ---------- Detailed specs hint, PDF export & prominent Sign-In banner ---------- */
+.detail-hint {
+  margin: 0 0 10px; font-size: 13.5px; color: var(--ink-2);
+}
+.img-btn--export {
+  height: 40px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--ink);
+  background: #fff; color: var(--ink); font-size: 14px; font-weight: 500;
+}
+.img-btn--export:hover:not(:disabled) { background: var(--surface); }
+.img-btn--export:disabled { opacity: .35; cursor: not-allowed; }
+
+.sync-banner--warn {
+  background: hsl(40 96% 95%); border: 1px solid hsl(38 82% 72%);
+  padding: 16px 20px; border-radius: 14px; margin-top: 18px;
+}
+.sync-banner__copy { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 220px; }
+.sync-banner__title { font-size: 15px; font-weight: 600; color: hsl(28 75% 24%); }
+.sync-banner__copy p { margin: 0; font-size: 13px; color: hsl(28 45% 32%); line-height: 1.45; }
+.sync-banner__btn { height: 36px; padding: 0 18px; font-size: 13.5px; flex: none; }
+.sync-banner--ok {
+  background: hsl(145 48% 95%); border: 1px solid hsl(145 38% 76%);
+  color: hsl(145 55% 24%); font-weight: 500;
+}
