@@ -1,6 +1,6 @@
 /* Updated via Bathroom Library Admin Mode */
 window.CATALOG = {
- "generated": "20261231101417",
+ "generated": "20261231101725",
  "brands": [
   {
    "id": "toto",
@@ -3718,7 +3718,8 @@ window.CATALOG = {
    "source": "NEOREST & WASHLET Brochure, p.11",
    "drawing": "images/toto/drawings/toto_cs921vt_tcf83410ghk_nw1.png",
    "officialUrl": "https://hk.toto.com/en/product/neorest/CS921VT-TCF83410GHK-NW1",
-   "seriesGroup": "NEOREST"
+   "seriesGroup": "NEOREST",
+   "imgV": "20261231101725"
   },
   {
    "id": "toto-cs921vt-tcf85510ghk-nw1",
