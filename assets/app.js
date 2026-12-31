@@ -281,9 +281,12 @@
   }
 
   /* ---------- Admin Mode & master specification overrides ---------- */
-  // Admin Mode unlocks automatically ONLY for the verified Google account (fuchow9579@gmail.com).
-  // Every other signed-in user gets Viewer Mode + their own private cloud-synced workspace.
+  // Owner Admin (fuchow9579@gmail.com) manages admins, approves pending changes, and pushes to GitHub.
+  // Editor Admins (listed in Firestore `admins`) submit changes to `pendingChanges` for Owner approval.
   let isAdmin = false;
+  let isOwnerAdmin = false;
+  let adminsList = [];
+  let pendingChangesList = [];
   let specOverrides = loadJSON('bl_spec_overrides', {}); // { [productId]: { name, code, brand, series, attrs } }
   let addedProducts = loadJSON('bl_added_products', []); // array of full product objects
   let deletedProductIds = loadJSON('bl_deleted_ids', []); // array of deleted product IDs
@@ -543,11 +546,41 @@
       };
 
       const photoFile = f.elements.photo.files && f.elements.photo.files[0];
+      const drawingFile = f.elements.drawing.files && f.elements.drawing.files[0];
+
+      if (!isOwnerAdmin) {
+        const submitBtn = f.querySelector('button[type="submit"]');
+        if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Submitting…'; }
+        try {
+          const payload = { product: newProd };
+          if (photoFile) payload.photoDataUrl = await compressForCloud(photoFile, 900, 0.72);
+          if (drawingFile) payload.drawingDataUrl = await compressForCloud(drawingFile, 1100, 0.74);
+          const approxBytes = JSON.stringify(payload).length;
+          if (approxBytes > 920000) {
+            throw new Error('Attached images are too large for the approval queue (max ~900 KB combined). Try smaller images or attach one at a time.');
+          }
+          await window.BL_CLOUD.submitPendingChange({
+            type: 'add_product',
+            productId: id,
+            productCode: code,
+            productName: name,
+            brand,
+            summary: `Add ${brand} ${code} (${newProd.type})`,
+            payload,
+          });
+          modal.hidden = true;
+          toast(`Submitted "${code}" for Owner approval`);
+        } catch (err) {
+          alert('Submission failed:\n' + (err.message || err));
+          if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Add product'; }
+        }
+        return;
+      }
+
       if (photoFile) {
         const dataUrl = await fileToDataUrl(photoFile, 1400, 0.86);
         await saveOverride('photo:' + id, dataUrl);
       }
-      const drawingFile = f.elements.drawing.files && f.elements.drawing.files[0];
       if (drawingFile) {
         const dataUrl = await fileToDataUrl(drawingFile, 1600, 0.88);
         await saveOverride('drawing:' + id, dataUrl);
@@ -566,6 +599,275 @@
       location.hash = `#/p/${id}`;
       toast(`Added ${code} (click Push to GitHub to publish)`);
     });
+  }
+
+  async function compressForCloud(file, maxDim = 1000, quality = 0.76) {
+    let dataUrl = await fileToDataUrl(file, maxDim, quality);
+    if (dataUrl.length > 420000) {
+      dataUrl = await fileToDataUrl(file, Math.round(maxDim * 0.75), 0.65);
+    }
+    if (dataUrl.length > 820000) {
+      throw new Error('Image is still too large for Firestore approval queue (>820 KB). Please use a smaller image.');
+    }
+    return dataUrl;
+  }
+
+  function formatChangeType(t) {
+    const map = {
+      add_product: { label: '+ Add', cls: 'pending-badge--add' },
+      delete_product: { label: '− Delete', cls: 'pending-badge--del' },
+      edit_specs: { label: 'Specs', cls: 'pending-badge--edit' },
+      replace_photo: { label: 'Photo', cls: 'pending-badge--img' },
+      replace_drawing: { label: 'Drawing', cls: 'pending-badge--img' },
+    };
+    return map[t] || { label: t, cls: '' };
+  }
+
+  async function applyApprovedChange(item) {
+    const pl = item.payload || {};
+    if (item.type === 'add_product' && pl.product) {
+      const np = Object.assign({}, pl.product);
+      if (pl.photoDataUrl) await saveOverride('photo:' + np.id, pl.photoDataUrl);
+      if (pl.drawingDataUrl) await saveOverride('drawing:' + np.id, pl.drawingDataUrl);
+      if (!byId[np.id]) {
+        P.push(np);
+        byId[np.id] = np;
+      }
+      if (!addedProducts.some(x => x.id === np.id)) {
+        addedProducts.push(np);
+        saveJSON('bl_added_products', addedProducts);
+      }
+      if (!C.brands.some(b => b.name.toLowerCase() === String(np.brand || '').toLowerCase())) {
+        C.brands.push({ id: slug(np.brand), name: np.brand, country: '', blurb: `${np.brand} sanitaryware collection.` });
+      }
+    } else if (item.type === 'delete_product') {
+      const pid = item.productId;
+      const idx = P.findIndex(x => x.id === pid);
+      if (idx >= 0) P.splice(idx, 1);
+      delete byId[pid];
+      const wasAdded = addedProducts.some(x => x.id === pid);
+      if (wasAdded) {
+        addedProducts = addedProducts.filter(x => x.id !== pid);
+        saveJSON('bl_added_products', addedProducts);
+      } else if (!deletedProductIds.includes(pid)) {
+        deletedProductIds.push(pid);
+        saveJSON('bl_deleted_ids', deletedProductIds);
+      }
+      if (specOverrides[pid]) { delete specOverrides[pid]; saveJSON('bl_spec_overrides', specOverrides); }
+      await deleteOverride('photo:' + pid);
+      await deleteOverride('drawing:' + pid);
+    } else if (item.type === 'edit_specs' && pl.spec) {
+      const p = byId[item.productId];
+      if (p) saveSpecOverride(p, pl.spec);
+    } else if (item.type === 'replace_photo' && pl.dataUrl) {
+      await saveOverride('photo:' + item.productId, pl.dataUrl);
+    } else if (item.type === 'replace_drawing' && pl.dataUrl) {
+      await saveOverride('drawing:' + item.productId, pl.dataUrl);
+    }
+  }
+
+  function openManageAdminsModal() {
+    if (!isOwnerAdmin || !window.BL_CLOUD) return;
+    let modal = $('#manage-admins-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'manage-admins-modal';
+      modal.className = 'gh-modal';
+      modal.hidden = true;
+      document.body.appendChild(modal);
+      modal.addEventListener('click', e => { if (e.target === modal) modal.hidden = true; });
+    }
+    const draw = () => {
+      const rows = adminsList.length
+        ? adminsList.map(a => `<div class="admin-list-row">
+            <div>
+              <strong>${esc(a.email)}</strong>
+              ${a.note ? `<span class="muted" style="font-size:12.5px;margin-left:8px">${esc(a.note)}</span>` : ''}
+            </div>
+            <button type="button" class="img-btn img-btn--danger" data-rm-admin="${esc(a.email)}" style="height:28px;font-size:12px;padding:0 10px">Remove</button>
+          </div>`).join('')
+        : `<p class="muted" style="font-size:13px;margin:8px 0">No additional admins added yet. Add a colleague's Google email below.</p>`;
+      modal.innerHTML = `<div class="gh-modal__card" style="max-width:520px">
+        <h3>Manage Admins</h3>
+        <p class="muted" style="font-size:13px;line-height:1.5;margin:6px 0 14px">
+          Admins listed here can sign in with Google to <strong>submit</strong> Add/Delete product, spec edits, and photo/drawing updates. Changes wait in <strong>Approvals</strong> until you approve and push to GitHub.
+        </p>
+        <div class="admin-list">${rows}</div>
+        <form id="add-admin-form" class="add-admin-form">
+          <input type="email" name="email" placeholder="Colleague's Google email" required>
+          <input type="text" name="note" placeholder="Name / note (optional)">
+          <button type="submit" class="btn-primary" style="height:36px;padding:0 16px;font-size:13px">Add Admin</button>
+        </form>
+        <div class="gh-modal__actions">
+          <span style="margin-left:auto">
+            <button type="button" class="img-btn img-btn--ghost" id="manage-admins-close">Close</button>
+          </span>
+        </div>
+      </div>`;
+      $('#manage-admins-close').onclick = () => { modal.hidden = true; };
+      modal.querySelectorAll('[data-rm-admin]').forEach(btn => btn.onclick = async () => {
+        const em = btn.dataset.rmAdmin;
+        if (!confirm(`Remove Admin access for ${em}?`)) return;
+        try {
+          await window.BL_CLOUD.removeAdmin(em);
+          toast(`Removed Admin: ${em}`);
+        } catch (err) {
+          alert('Failed to remove admin:\n' + err.message);
+        }
+      });
+      $('#add-admin-form').onsubmit = async e => {
+        e.preventDefault();
+        const em = e.target.elements.email.value.trim();
+        const note = e.target.elements.note.value.trim();
+        try {
+          await window.BL_CLOUD.addAdmin(em, note);
+          toast(`Added Admin: ${em}`);
+          e.target.reset();
+        } catch (err) {
+          alert('Failed to add admin:\n' + err.message);
+        }
+      };
+    };
+    draw();
+    modal.hidden = false;
+    modal._redraw = draw;
+  }
+
+  function openApprovalsModal() {
+    if (!isOwnerAdmin || !window.BL_CLOUD) return;
+    let modal = $('#approvals-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'approvals-modal';
+      modal.className = 'gh-modal';
+      modal.hidden = true;
+      document.body.appendChild(modal);
+      modal.addEventListener('click', e => { if (e.target === modal) modal.hidden = true; });
+    }
+    const draw = () => {
+      const items = pendingChangesList.filter(x => x.status === 'pending');
+      const body = items.length
+        ? items.map(item => {
+            const badge = formatChangeType(item.type);
+            const pl = item.payload || {};
+            const preview = pl.dataUrl || pl.photoDataUrl || '';
+            const drwPreview = pl.drawingDataUrl || '';
+            return `<div class="approval-item">
+              <div class="approval-item__head">
+                <span class="pending-badge ${badge.cls}">${esc(badge.label)}</span>
+                <strong>${esc(item.brand || '')} ${esc(item.productCode)}</strong>
+                <span class="muted" style="font-size:12px">by ${esc(item.submittedByName || item.submittedByEmail)}</span>
+              </div>
+              <div class="approval-item__summary">${esc(item.summary || item.productName || '')}</div>
+              ${preview || drwPreview ? `<div class="approval-item__previews">
+                ${preview ? `<img src="${esc(preview)}" alt="Preview">` : ''}
+                ${drwPreview ? `<img src="${esc(drwPreview)}" alt="Drawing preview">` : ''}
+              </div>` : ''}
+              <div class="approval-item__actions">
+                <button type="button" class="img-btn img-btn--danger" data-reject="${esc(item.id)}" style="height:30px;font-size:12.5px">Reject</button>
+                <button type="button" class="btn-primary" data-approve="${esc(item.id)}" style="height:30px;padding:0 14px;font-size:12.5px">Approve</button>
+              </div>
+            </div>`;
+          }).join('')
+        : `<p class="muted" style="font-size:13.5px;margin:14px 0">No pending submissions right now.</p>`;
+      modal.innerHTML = `<div class="gh-modal__card" style="max-width:600px;max-height:86vh;overflow:auto">
+        <h3>Pending Approvals (${items.length})</h3>
+        <p class="muted" style="font-size:13px;margin:4px 0 14px">
+          Approving applies the change to your staging list. Click <strong>Push to GitHub</strong> in the Owner bar when ready to publish live.
+        </p>
+        <div class="approval-list">${body}</div>
+        <div class="gh-modal__actions">
+          <span style="margin-left:auto">
+            <button type="button" class="img-btn img-btn--ghost" id="approvals-close">Close</button>
+          </span>
+        </div>
+      </div>`;
+      $('#approvals-close').onclick = () => { modal.hidden = true; };
+      modal.querySelectorAll('[data-approve]').forEach(btn => btn.onclick = async () => {
+        const item = items.find(x => x.id === btn.dataset.approve);
+        if (!item) return;
+        btn.disabled = true; btn.textContent = 'Applying…';
+        try {
+          await applyApprovedChange(item);
+          await window.BL_CLOUD.approvePendingChange(item.id);
+          renderAdminBar();
+          render();
+          toast(`Approved ${item.productCode} — click Push to GitHub to publish`);
+        } catch (err) {
+          alert('Approve failed:\n' + err.message);
+          btn.disabled = false; btn.textContent = 'Approve';
+        }
+      });
+      modal.querySelectorAll('[data-reject]').forEach(btn => btn.onclick = async () => {
+        const item = items.find(x => x.id === btn.dataset.reject);
+        if (!item) return;
+        if (!confirm(`Reject submission for ${item.productCode}?`)) return;
+        try {
+          await window.BL_CLOUD.rejectPendingChange(item.id);
+          toast(`Rejected ${item.productCode}`);
+        } catch (err) {
+          alert('Reject failed:\n' + err.message);
+        }
+      });
+    };
+    draw();
+    modal.hidden = false;
+    modal._redraw = draw;
+  }
+
+  function openMySubmissionsModal() {
+    if (!isAdmin || isOwnerAdmin || !window.BL_CLOUD) return;
+    let modal = $('#my-subs-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'my-subs-modal';
+      modal.className = 'gh-modal';
+      modal.hidden = true;
+      document.body.appendChild(modal);
+      modal.addEventListener('click', e => { if (e.target === modal) modal.hidden = true; });
+    }
+    const draw = () => {
+      const items = pendingChangesList;
+      const body = items.length
+        ? items.map(item => {
+            const badge = formatChangeType(item.type);
+            const stCls = item.status === 'approved' ? 'sub-st--ok' : item.status === 'rejected' ? 'sub-st--rej' : 'sub-st--wait';
+            return `<div class="approval-item">
+              <div class="approval-item__head">
+                <span class="pending-badge ${badge.cls}">${esc(badge.label)}</span>
+                <strong>${esc(item.brand || '')} ${esc(item.productCode)}</strong>
+                <span class="sub-st ${stCls}">${esc(item.status)}</span>
+              </div>
+              <div class="approval-item__summary">${esc(item.summary || item.productName || '')}</div>
+              ${item.status === 'pending' ? `<div class="approval-item__actions">
+                <button type="button" class="img-btn img-btn--ghost" data-cancel-sub="${esc(item.id)}" style="height:28px;font-size:12px">Withdraw</button>
+              </div>` : ''}
+            </div>`;
+          }).join('')
+        : `<p class="muted" style="font-size:13.5px;margin:14px 0">You haven't submitted any changes yet.</p>`;
+      modal.innerHTML = `<div class="gh-modal__card" style="max-width:540px;max-height:85vh;overflow:auto">
+        <h3>My Submissions (${items.length})</h3>
+        <div class="approval-list">${body}</div>
+        <div class="gh-modal__actions">
+          <span style="margin-left:auto">
+            <button type="button" class="img-btn img-btn--ghost" id="my-subs-close">Close</button>
+          </span>
+        </div>
+      </div>`;
+      $('#my-subs-close').onclick = () => { modal.hidden = true; };
+      modal.querySelectorAll('[data-cancel-sub]').forEach(btn => btn.onclick = async () => {
+        if (!confirm('Withdraw this pending submission?')) return;
+        try {
+          await window.BL_CLOUD.deletePendingChange(btn.dataset.cancelSub);
+          toast('Submission withdrawn');
+        } catch (err) {
+          alert('Failed to withdraw:\n' + err.message);
+        }
+      });
+    };
+    draw();
+    modal.hidden = false;
+    modal._redraw = draw;
   }
 
   let isSyncingGitHub = false;
@@ -610,7 +912,7 @@
 
   function renderAdminBar() {
     const footBtn = $('#btn-admin-toggle');
-    if (footBtn) footBtn.textContent = isAdmin ? 'Admin Mode (Active)' : 'Admin Sign In';
+    if (footBtn) footBtn.textContent = isOwnerAdmin ? 'Owner Mode (Active)' : isAdmin ? 'Editor Mode (Active)' : 'Admin Sign In';
     let bar = $('#admin-bar');
     if (!isAdmin) {
       if (bar) bar.remove();
@@ -622,21 +924,41 @@
       bar.className = 'admin-bar';
       document.body.appendChild(bar);
     }
+
+    if (!isOwnerAdmin) {
+      const pendingMine = pendingChangesList.filter(x => x.status === 'pending').length;
+      bar.innerHTML = `<div class="admin-bar__inner">
+        <span class="admin-bar__label" id="admin-bar-label"><strong>Editor Mode</strong> · ${pendingMine ? `${pendingMine} awaiting approval` : 'Changes submit for Owner approval'}</span>
+        <div class="admin-bar__actions">
+          <button type="button" class="admin-bar__btn" id="admin-add-product">+ Add product</button>
+          <button type="button" class="admin-bar__btn admin-bar__btn--primary" id="admin-my-subs">My submissions${pendingChangesList.length ? ` (${pendingChangesList.length})` : ''}</button>
+          <button type="button" class="admin-bar__btn admin-bar__btn--exit" id="admin-exit">Sign Out</button>
+        </div>
+      </div>`;
+      $('#admin-add-product').onclick = openAddProductModal;
+      $('#admin-my-subs').onclick = openMySubmissionsModal;
+      $('#admin-exit').onclick = handleGoogleSignOut;
+      return;
+    }
+
     const nSpec = Object.keys(specOverrides).length;
     const nImg = Object.keys(imgOverrides).length;
     const nAdd = addedProducts.length;
     const nDel = deletedProductIds.length;
     const nTotal = nSpec + nImg + nAdd + nDel;
+    const nPending = pendingChangesList.filter(x => x.status === 'pending').length;
     const hasToken = !!ls.getItem('bl_github_token');
     const parts = [];
     if (nAdd) parts.push(`+${nAdd} new`);
     if (nDel) parts.push(`-${nDel} del`);
     if (nSpec) parts.push(`${nSpec} spec`);
     if (nImg) parts.push(`${nImg} img`);
-    const summary = nTotal ? `${nTotal} pending (${parts.join(' · ')})` : 'No pending changes';
+    const summary = nTotal ? `${nTotal} staged (${parts.join(' · ')})` : 'No staged changes';
     bar.innerHTML = `<div class="admin-bar__inner">
-      <span class="admin-bar__label" id="admin-bar-label"><strong>Admin Mode</strong> · ${esc(summary)}</span>
+      <span class="admin-bar__label" id="admin-bar-label"><strong>Owner Mode</strong> · ${esc(summary)}</span>
       <div class="admin-bar__actions">
+        <button type="button" class="admin-bar__btn ${nPending ? 'admin-bar__btn--alert' : ''}" id="admin-approvals">Approvals${nPending ? ` (${nPending})` : ''}</button>
+        <button type="button" class="admin-bar__btn" id="admin-manage-admins">Admins</button>
         <button type="button" class="admin-bar__btn" id="admin-add-product">+ Add product</button>
         <button type="button" class="admin-bar__btn admin-bar__btn--primary" id="admin-push-gh" ${nTotal && !isSyncingGitHub ? '' : 'disabled'}>Push to GitHub${nTotal ? ` (${nTotal})` : ''}</button>
         <button type="button" class="admin-bar__btn" id="admin-export-zip" ${nTotal ? '' : 'disabled'}>Export ZIP</button>
@@ -644,6 +966,8 @@
         <button type="button" class="admin-bar__btn admin-bar__btn--exit" id="admin-exit">Sign Out</button>
       </div>
     </div>`;
+    $('#admin-approvals').onclick = openApprovalsModal;
+    $('#admin-manage-admins').onclick = openManageAdminsModal;
     $('#admin-add-product').onclick = openAddProductModal;
     $('#admin-push-gh').onclick = runGitHubPush;
     $('#admin-export-zip').onclick = async () => {
@@ -1310,7 +1634,25 @@
         renderProduct(p);
       });
       $('#btn-delete-product')?.addEventListener('click', async () => {
-        if (!confirm(`Remove "${p.brand} ${p.code}" from the catalogue?\n\nClick "Push to GitHub" in the Admin bar to publish the removal.`)) return;
+        if (!isOwnerAdmin) {
+          if (!confirm(`Submit deletion request for "${p.brand} ${p.code}" to the Owner for approval?`)) return;
+          try {
+            await window.BL_CLOUD.submitPendingChange({
+              type: 'delete_product',
+              productId: p.id,
+              productCode: p.code,
+              productName: p.name,
+              brand: p.brand,
+              summary: `Remove ${p.brand} ${p.code} (${p.name})`,
+              payload: { delete: true },
+            });
+            toast(`Deletion request for ${p.code} submitted for Owner approval`);
+          } catch (err) {
+            alert('Submission failed:\n' + (err.message || err));
+          }
+          return;
+        }
+        if (!confirm(`Remove "${p.brand} ${p.code}" from the catalogue?\n\nClick "Push to GitHub" in the Owner bar to publish the removal.`)) return;
         const idx = P.findIndex(x => x.id === p.id);
         if (idx >= 0) P.splice(idx, 1);
         delete byId[p.id];
@@ -1357,9 +1699,10 @@
         });
         $('#spec-cancel-btn').addEventListener('click', () => { editingSpecsId = null; renderProduct(p); });
         $('#spec-reset-btn')?.addEventListener('click', () => {
+          if (!isOwnerAdmin) { toast('Only the Owner Admin can reset specs directly.'); return; }
           resetSpecOverride(p); editingSpecsId = null; renderProduct(p); toast('Specifications reset to original');
         });
-        form.addEventListener('submit', e => {
+        form.addEventListener('submit', async e => {
           e.preventDefault();
           const attrs = {};
           const originTxt = form.elements.origin.value.trim();
@@ -1369,16 +1712,36 @@
             const v = r.querySelector('.attr-v').value.trim();
             if (k && v) attrs[k] = v;
           });
-          saveSpecOverride(p, {
+          const specData = {
             brand: form.elements.brand.value.trim() || p.brand,
             series: form.elements.series.value.trim(),
             code: form.elements.code.value.trim() || p.code,
             name: form.elements.name.value.trim() || p.name,
             attrs,
-          });
+          };
+          if (!isOwnerAdmin) {
+            try {
+              await window.BL_CLOUD.submitPendingChange({
+                type: 'edit_specs',
+                productId: p.id,
+                productCode: specData.code,
+                productName: specData.name,
+                brand: specData.brand,
+                summary: `Update specifications for ${specData.code}`,
+                payload: { spec: specData },
+              });
+              editingSpecsId = null;
+              renderProduct(p);
+              toast(`Spec edits for ${specData.code} submitted for Owner approval`);
+            } catch (err) {
+              alert('Submission failed:\n' + (err.message || err));
+            }
+            return;
+          }
+          saveSpecOverride(p, specData);
           editingSpecsId = null;
           renderProduct(p);
-          toast('Specifications saved (use Export catalog.js to publish)');
+          toast('Specifications saved (click Push to GitHub to publish)');
         });
       }
 
@@ -1386,10 +1749,24 @@
         const file = e.target.files && e.target.files[0];
         if (!file) return;
         try {
+          if (!isOwnerAdmin) {
+            const dataUrl = await compressForCloud(file, 1000, 0.76);
+            await window.BL_CLOUD.submitPendingChange({
+              type: 'replace_photo',
+              productId: p.id,
+              productCode: p.code,
+              productName: p.name,
+              brand: p.brand,
+              summary: `Replace product photo for ${p.code}`,
+              payload: { dataUrl },
+            });
+            toast(`Photo update for ${p.code} submitted for Owner approval`);
+            return;
+          }
           const dataUrl = await fileToDataUrl(file, 1400, 0.86);
           await saveOverride('photo:' + p.id, dataUrl);
           renderAdminBar(); renderProduct(p);
-          toast('Product image replaced (saved in this browser)');
+          toast('Product image replaced (click Push to GitHub to publish)');
         } catch (err) { toast('Could not load image: ' + err.message); }
       });
       $('#btn-restore-photo')?.addEventListener('click', async () => {
@@ -1401,10 +1778,24 @@
         const file = e.target.files && e.target.files[0];
         if (!file) return;
         try {
+          if (!isOwnerAdmin) {
+            const dataUrl = await compressForCloud(file, 1200, 0.78);
+            await window.BL_CLOUD.submitPendingChange({
+              type: 'replace_drawing',
+              productId: p.id,
+              productCode: p.code,
+              productName: p.name,
+              brand: p.brand,
+              summary: `Update technical drawing for ${p.code}`,
+              payload: { dataUrl },
+            });
+            toast(`Drawing update for ${p.code} submitted for Owner approval`);
+            return;
+          }
           const dataUrl = await fileToDataUrl(file, 1600, 0.88);
           await saveOverride('drawing:' + p.id, dataUrl);
           renderAdminBar(); renderProduct(p);
-          toast('Technical drawing updated (saved in this browser)');
+          toast('Technical drawing updated (click Push to GitHub to publish)');
         } catch (err) { toast('Could not load drawing: ' + err.message); }
       });
       $('#btn-restore-drawing')?.addEventListener('click', async () => {
@@ -1738,11 +2129,12 @@
     if (!window.BL_CLOUD || bindCloud.done) return;
     bindCloud.done = true;
 
-    window.BL_CLOUD.onAuthChange((user, adminFlag) => {
+    window.BL_CLOUD.onAuthChange((user, adminFlag, ownerFlag) => {
       const prevUid = cloudUser ? cloudUser.uid : null;
       cloudUser = user || null;
       const nextUid = cloudUser ? cloudUser.uid : null;
       isAdmin = !!adminFlag;
+      isOwnerAdmin = !!ownerFlag;
       if (!isAdmin) editingSpecsId = null;
 
       if (prevUid !== nextUid) {
@@ -1765,6 +2157,21 @@
       renderAuthSlot();
       renderAdminBar();
       render();
+    });
+
+    window.BL_CLOUD.onAdminsListChange((list) => {
+      adminsList = Array.isArray(list) ? list : [];
+      const m = $('#manage-admins-modal');
+      if (m && !m.hidden && m._redraw) m._redraw();
+    });
+
+    window.BL_CLOUD.onPendingChanges((items) => {
+      pendingChangesList = Array.isArray(items) ? items : [];
+      renderAdminBar();
+      const ma = $('#approvals-modal');
+      if (ma && !ma.hidden && ma._redraw) ma._redraw();
+      const ms = $('#my-subs-modal');
+      if (ms && !ms.hidden && ms._redraw) ms._redraw();
     });
 
     window.BL_CLOUD.onWorkspaceChange((data, info) => {

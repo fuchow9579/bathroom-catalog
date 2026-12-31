@@ -6,8 +6,6 @@ rules_version = '2';
 //     - displayName: string (optional, size <= 120)
 //     - photoURL: string (optional, http/https URL or empty, size <= 1024)
 //     - updatedAt: timestamp (optional)
-//     (Note: No PII such as email or phone is stored on users/{userId} for non-owner visibility;
-//      strictly owner-only access applies to every document below.)
 //
 //   Subcollection users/{userId}/workspace/{docId}  (docId == 'proposal')
 //     - ownerId: string (required, immutable, == request.auth.uid && == userId, size <= 128)
@@ -17,14 +15,39 @@ rules_version = '2';
 //     - meta: map (required, keys only contact, tel, origin, supplier, address, fax; size <= 6)
 //     - updatedAt: timestamp (optional)
 //
-// Access Matrix:
-//   - users/{userId}: get, list, create, update, delete -> owner only (request.auth.uid == userId)
-//   - users/{userId}/workspace/{docId}: get, list, create, update, delete -> owner only (request.auth.uid == userId && docId == 'proposal')
-//   - All other paths: denied by default.
+//   Collection admins/{emailLower}
+//     - email: string (required, immutable, == emailLower, size <= 160)
+//     - addedBy: string (required, immutable, size <= 160)
+//     - note: string (optional, size <= 120)
+//     - addedAt: timestamp (optional)
 //
-// Admin note:
-//   - Official catalogue images/specs remain hosted in GitHub Pages (fuchow9579/bathroom-catalog).
-//   - Client Admin UI unlocks automatically for the verified bootstrapped admin email only.
+//   Collection pendingChanges/{changeId}
+//     - type: string ('add_product' | 'delete_product' | 'edit_specs' | 'replace_photo' | 'replace_drawing')
+//     - productId: string (required, size <= 120)
+//     - productCode: string (required, size <= 120)
+//     - productName: string (optional, size <= 240)
+//     - brand: string (optional, size <= 120)
+//     - summary: string (optional, size <= 300)
+//     - status: string ('pending' | 'approved' | 'rejected')
+//     - submittedByEmail: string (required, immutable, size <= 160)
+//     - submittedByName: string (optional, size <= 120)
+//     - submittedAt: timestamp (optional)
+//     - reviewedAt: timestamp (optional)
+//     - reviewedBy: string (optional, size <= 160)
+//     - payload: map (required)
+//
+// Access Matrix:
+//   - users/{userId}: owner only (list: Owner Admin only)
+//   - users/{userId}/workspace/proposal: owner only
+//   - admins/{emailLower}:
+//       get -> Owner Admin OR the verified user checking their own email doc
+//       list, create, update, delete -> Owner Admin only
+//   - pendingChanges/{changeId}:
+//       get, list -> Owner Admin OR Editor Admin (own submissions only)
+//       create -> Editor Admin (status must be 'pending', submittedByEmail == caller)
+//       update -> Owner Admin only
+//       delete -> Owner Admin OR Editor Admin (own pending submission only)
+//   - All other paths: denied by default.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -32,14 +55,25 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    function isAdmin() {
+    function isOwnerAdmin() {
       return isAuthenticated()
-        && request.auth.token.email == 'fuchow9579@gmail.com'
-        && request.auth.token.email_verified == true;
+        && request.auth.token.email_verified == true
+        && callerEmail() == 'fuchow9579@gmail.com';
+    }
+
+    function isEditorAdmin() {
+      return isOwnerAdmin()
+        || (isAuthenticated()
+          && request.auth.token.email_verified == true
+          && exists(/databases/$(database)/documents/admins/$(callerEmail())));
     }
 
     function hasRequiredFields(fields) {
@@ -102,9 +136,43 @@ service cloud.firestore {
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    function isValidAdminEntry(data, emailLower) {
+      return hasRequiredFields(['email', 'addedBy'])
+        && hasOnlyAllowedFields(['email', 'addedBy', 'note', 'addedAt'])
+        && data.email is string
+        && data.email == emailLower
+        && data.email.size() <= 160
+        && data.addedBy is string
+        && data.addedBy.size() <= 160
+        && (!('note' in data) || isValidStringField(data.note, 120))
+        && (!('addedAt' in data) || data.addedAt is timestamp);
+    }
+
+    function isValidPendingChange(data) {
+      return hasRequiredFields(['type', 'productId', 'productCode', 'status', 'submittedByEmail', 'payload'])
+        && hasOnlyAllowedFields([
+          'type', 'productId', 'productCode', 'productName', 'brand', 'summary',
+          'status', 'submittedByEmail', 'submittedByName', 'submittedAt',
+          'reviewedAt', 'reviewedBy', 'payload'
+        ])
+        && data.type in ['add_product', 'delete_product', 'edit_specs', 'replace_photo', 'replace_drawing']
+        && data.status in ['pending', 'approved', 'rejected']
+        && isValidStringField(data.productId, 120)
+        && isValidStringField(data.productCode, 120)
+        && (!('productName' in data) || isValidStringField(data.productName, 240))
+        && (!('brand' in data) || isValidStringField(data.brand, 120))
+        && (!('summary' in data) || isValidStringField(data.summary, 300))
+        && isValidStringField(data.submittedByEmail, 160)
+        && (!('submittedByName' in data) || isValidStringField(data.submittedByName, 120))
+        && (!('submittedAt' in data) || data.submittedAt is timestamp)
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
+        && (!('reviewedBy' in data) || isValidStringField(data.reviewedBy, 160))
+        && data.payload is map;
+    }
+
     match /users/{userId} {
       allow get, delete: if isOwner(userId);
-      allow list: if isAdmin();
+      allow list: if isOwnerAdmin();
       allow create: if isOwner(userId)
         && request.resource.data.uid == request.auth.uid
         && isValidUser(request.resource.data, userId);
@@ -123,6 +191,35 @@ service cloud.firestore {
           && areImmutableFieldsUnchanged(['ownerId'])
           && isValidWorkspace(request.resource.data, userId);
       }
+    }
+
+    match /admins/{emailLower} {
+      allow get: if isOwnerAdmin()
+        || (isAuthenticated() && request.auth.token.email_verified == true && callerEmail() == emailLower);
+      allow list: if isOwnerAdmin();
+      allow create: if isOwnerAdmin()
+        && request.resource.data.addedBy == callerEmail()
+        && isValidAdminEntry(request.resource.data, emailLower);
+      allow update: if isOwnerAdmin()
+        && areImmutableFieldsUnchanged(['email', 'addedBy'])
+        && isValidAdminEntry(request.resource.data, emailLower);
+      allow delete: if isOwnerAdmin();
+    }
+
+    match /pendingChanges/{changeId} {
+      allow get, list: if isOwnerAdmin()
+        || (isEditorAdmin() && resource.data.submittedByEmail == callerEmail());
+      allow create: if isEditorAdmin()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.submittedByEmail == callerEmail()
+        && isValidPendingChange(request.resource.data);
+      allow update: if isOwnerAdmin()
+        && areImmutableFieldsUnchanged(['submittedByEmail', 'type', 'productId', 'productCode'])
+        && isValidPendingChange(request.resource.data);
+      allow delete: if isOwnerAdmin()
+        || (isEditorAdmin()
+          && resource.data.submittedByEmail == callerEmail()
+          && resource.data.status == 'pending');
     }
 
     match /{document=**} {

@@ -644,3 +644,56 @@ a.chip:hover { background: var(--surface-2); color: var(--ink); }
   border-color: hsl(0 68% 62%);
   color: hsl(0 75% 34%);
 }
+
+/* ---------- Option A: Multi-Admin & Approval Queue ---------- */
+.admin-bar__btn--alert {
+  background: hsl(24 90% 50%) !important;
+  border-color: hsl(24 90% 50%) !important;
+  color: #fff !important;
+  font-weight: 600;
+}
+.admin-bar__btn--alert:hover {
+  background: hsl(24 90% 44%) !important;
+}
+.admin-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.admin-list-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  font-size: 13.5px; flex-wrap: wrap;
+}
+.add-admin-form {
+  display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px;
+}
+.add-admin-form input {
+  flex: 1; min-width: 170px; height: 36px; padding: 0 11px;
+  border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 13.5px;
+}
+.approval-list { display: flex; flex-direction: column; gap: 12px; }
+.approval-item {
+  border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: #fff;
+}
+.approval-item__head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px;
+}
+.approval-item__summary { font-size: 13px; color: var(--ink-2); margin: 6px 0 8px; }
+.approval-item__previews { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.approval-item__previews img {
+  max-height: 110px; max-width: 160px; object-fit: contain;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 4px;
+}
+.approval-item__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.pending-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: var(--surface-2); color: var(--ink);
+}
+.pending-badge--add { background: hsl(145 50% 90%); color: hsl(145 58% 24%); }
+.pending-badge--del { background: hsl(0 72% 92%); color: hsl(0 68% 36%); }
+.pending-badge--edit { background: hsl(212 75% 92%); color: hsl(212 70% 30%); }
+.pending-badge--img { background: hsl(38 85% 90%); color: hsl(28 75% 28%); }
+.sub-st {
+  margin-left: auto; font-size: 11.5px; font-weight: 600; text-transform: capitalize;
+  padding: 2px 8px; border-radius: 999px;
+}
+.sub-st--wait { background: hsl(40 90% 90%); color: hsl(28 75% 28%); }
+.sub-st--ok { background: hsl(145 50% 90%); color: hsl(145 58% 24%); }
+.sub-st--rej { background: hsl(0 72% 92%); color: hsl(0 68% 36%); }

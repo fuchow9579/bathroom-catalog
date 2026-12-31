@@ -3,8 +3,12 @@
  *
  * Security model:
  *   - Every signed-in user gets their own private workspace doc: users/{uid}/workspace/proposal
- *   - Only the verified admin email (fuchow9579@gmail.com) unlocks Admin Mode automatically.
- *   - Official catalogue images/drawings remain hosted on GitHub Pages (zero storage cost).
+ *   - Owner Admin (fuchow9579@gmail.com, verified) has full control:
+ *       - Manage dynamic Editor Admins in Firestore collection: admins/{emailLower}
+ *       - Review / Approve / Reject submissions in: pendingChanges/{changeId}
+ *       - Push approved changes to GitHub Pages using their own browser-stored GitHub Token
+ *   - Editor Admins (added by Owner in `admins`) can add/delete products, edit specs,
+ *     and replace photos/drawings, submitting them to `pendingChanges` for Owner approval.
  */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js';
 import {
@@ -18,8 +22,13 @@ import {
   getFirestore,
   doc,
   setDoc,
+  deleteDoc,
+  collection,
+  query,
+  where,
   onSnapshot,
   serverTimestamp,
+  addDoc,
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
 
 const FIREBASE_CONFIG = {
@@ -34,7 +43,7 @@ const FIREBASE_CONFIG = {
   firestoreDatabaseId: 'bathroom-library-db',
 };
 
-const ADMIN_EMAIL = 'fuchow9579@gmail.com';
+const OWNER_EMAIL = 'fuchow9579@gmail.com';
 
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
@@ -43,10 +52,19 @@ const provider = new GoogleAuthProvider();
 provider.setCustomParameters({ prompt: 'select_account' });
 
 let currentUser = null;
+let currentIsOwner = false;
+let currentIsEditor = false;
 let unsubWorkspace = null;
+let unsubAdminDoc = null;
+let unsubAdminsList = null;
+let unsubPending = null;
 let authListeners = [];
 let workspaceListeners = [];
+let adminsListListeners = [];
+let pendingListeners = [];
 let lastWorkspaceExists = null;
+let latestAdminsList = [];
+let latestPendingList = [];
 
 function handleFirestoreError(error, operationType, path) {
   const u = auth.currentUser;
@@ -67,8 +85,84 @@ function handleFirestoreError(error, operationType, path) {
   return errInfo;
 }
 
-function isAdminUser(user) {
-  return !!(user && user.email === ADMIN_EMAIL && user.emailVerified === true);
+function normEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+function isOwnerUser(user) {
+  return !!(user && normEmail(user.email) === OWNER_EMAIL && user.emailVerified === true);
+}
+
+function hasAdminRole() {
+  return currentIsOwner || currentIsEditor;
+}
+
+function emitAuth() {
+  const adminFlag = hasAdminRole();
+  authListeners.forEach(fn => {
+    try { fn(currentUser, adminFlag, currentIsOwner); } catch (e) { console.error(e); }
+  });
+}
+
+function cleanupRoleListeners() {
+  if (unsubAdminDoc) { unsubAdminDoc(); unsubAdminDoc = null; }
+  if (unsubAdminsList) { unsubAdminsList(); unsubAdminsList = null; }
+  if (unsubPending) { unsubPending(); unsubPending = null; }
+  latestAdminsList = [];
+  latestPendingList = [];
+}
+
+function startPendingListener(user) {
+  if (unsubPending) { unsubPending(); unsubPending = null; }
+  if (!user || !hasAdminRole()) {
+    latestPendingList = [];
+    pendingListeners.forEach(fn => { try { fn([]); } catch {} });
+    return;
+  }
+  const colRef = collection(db, 'pendingChanges');
+  const q = currentIsOwner
+    ? query(colRef, where('status', '==', 'pending'))
+    : query(colRef, where('submittedByEmail', '==', normEmail(user.email)));
+
+  unsubPending = onSnapshot(
+    q,
+    (snap) => {
+      const items = [];
+      snap.forEach(d => items.push({ id: d.id, ...d.data() }));
+      items.sort((a, b) => {
+        const ta = a.submittedAt && a.submittedAt.toMillis ? a.submittedAt.toMillis() : 0;
+        const tb = b.submittedAt && b.submittedAt.toMillis ? b.submittedAt.toMillis() : 0;
+        return tb - ta;
+      });
+      latestPendingList = items;
+      pendingListeners.forEach(fn => { try { fn(items); } catch (e) { console.error(e); } });
+    },
+    (err) => {
+      handleFirestoreError(err, 'list', 'pendingChanges');
+    }
+  );
+}
+
+function startAdminsListListener() {
+  if (unsubAdminsList) { unsubAdminsList(); unsubAdminsList = null; }
+  if (!currentIsOwner) {
+    latestAdminsList = [];
+    adminsListListeners.forEach(fn => { try { fn([]); } catch {} });
+    return;
+  }
+  unsubAdminsList = onSnapshot(
+    collection(db, 'admins'),
+    (snap) => {
+      const list = [];
+      snap.forEach(d => list.push({ id: d.id, ...d.data() }));
+      list.sort((a, b) => String(a.email || '').localeCompare(String(b.email || '')));
+      latestAdminsList = list;
+      adminsListListeners.forEach(fn => { try { fn(list); } catch (e) { console.error(e); } });
+    },
+    (err) => {
+      handleFirestoreError(err, 'list', 'admins');
+    }
+  );
 }
 
 async function ensureUserProfile(user) {
@@ -129,22 +223,109 @@ async function saveWorkspace(data) {
   }
 }
 
-onAuthStateChanged(auth, (user) => {
-  if (unsubWorkspace) {
-    unsubWorkspace();
-    unsubWorkspace = null;
+async function addAdmin(email, note = '') {
+  if (!currentIsOwner) throw new Error('Only the Owner Admin can add admins.');
+  const e = normEmail(email);
+  if (!e || !e.includes('@') || e.length > 160) {
+    throw new Error('Please enter a valid Google email address.');
   }
+  if (e === OWNER_EMAIL) {
+    throw new Error('This email is already the Owner Admin.');
+  }
+  const path = `admins/${e}`;
+  try {
+    await setDoc(doc(db, 'admins', e), {
+      email: e,
+      addedBy: OWNER_EMAIL,
+      note: String(note || '').trim().slice(0, 120),
+      addedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, 'write', path);
+    throw err;
+  }
+}
+
+async function removeAdmin(email) {
+  if (!currentIsOwner) throw new Error('Only the Owner Admin can remove admins.');
+  const e = normEmail(email);
+  const path = `admins/${e}`;
+  try {
+    await deleteDoc(doc(db, 'admins', e));
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, 'delete', path);
+    throw err;
+  }
+}
+
+async function submitPendingChange({ type, productId, productCode, productName = '', brand = '', summary = '', payload = {} }) {
+  const u = auth.currentUser;
+  if (!u || !hasAdminRole()) throw new Error('Admin access required to submit changes.');
+  const docData = {
+    type: String(type),
+    productId: String(productId || '').slice(0, 120),
+    productCode: String(productCode || '').slice(0, 120),
+    productName: String(productName || '').slice(0, 240),
+    brand: String(brand || '').slice(0, 120),
+    summary: String(summary || '').slice(0, 300),
+    status: 'pending',
+    submittedByEmail: normEmail(u.email),
+    submittedByName: String(u.displayName || u.email || '').slice(0, 120),
+    submittedAt: serverTimestamp(),
+    payload,
+  };
+  try {
+    const ref = await addDoc(collection(db, 'pendingChanges'), docData);
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(err, 'write', 'pendingChanges');
+    throw err;
+  }
+}
+
+async function deletePendingChange(changeId) {
+  try {
+    await deleteDoc(doc(db, 'pendingChanges', changeId));
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, 'delete', `pendingChanges/${changeId}`);
+    throw err;
+  }
+}
+
+async function markPendingStatus(changeId, status) {
+  if (!currentIsOwner) throw new Error('Only the Owner Admin can approve or reject changes.');
+  try {
+    await setDoc(doc(db, 'pendingChanges', changeId), {
+      status,
+      reviewedAt: serverTimestamp(),
+      reviewedBy: OWNER_EMAIL,
+    }, { merge: true });
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, 'write', `pendingChanges/${changeId}`);
+    throw err;
+  }
+}
+
+onAuthStateChanged(auth, (user) => {
+  if (unsubWorkspace) { unsubWorkspace(); unsubWorkspace = null; }
+  cleanupRoleListeners();
+
   currentUser = user;
+  currentIsOwner = isOwnerUser(user);
+  currentIsEditor = false;
   lastWorkspaceExists = null;
 
-  authListeners.forEach(fn => {
-    try { fn(user, isAdminUser(user)); } catch (e) { console.error(e); }
-  });
+  emitAuth();
 
   if (!user) return;
 
   ensureUserProfile(user);
 
+  // Workspace sync for every signed-in user
   const wsPath = `users/${user.uid}/workspace/proposal`;
   unsubWorkspace = onSnapshot(
     doc(db, 'users', user.uid, 'workspace', 'proposal'),
@@ -161,11 +342,39 @@ onAuthStateChanged(auth, (user) => {
       handleFirestoreError(err, 'get', wsPath);
     }
   );
+
+  if (currentIsOwner) {
+    startAdminsListListener();
+    startPendingListener(user);
+  } else if (user.emailVerified && user.email) {
+    const emailLower = normEmail(user.email);
+    unsubAdminDoc = onSnapshot(
+      doc(db, 'admins', emailLower),
+      (snap) => {
+        const nextEditor = snap.exists();
+        if (nextEditor !== currentIsEditor) {
+          currentIsEditor = nextEditor;
+          emitAuth();
+          startPendingListener(user);
+        }
+      },
+      () => {
+        if (currentIsEditor) {
+          currentIsEditor = false;
+          emitAuth();
+          startPendingListener(user);
+        }
+      }
+    );
+  }
 });
 
 window.BL_CLOUD = {
   getUser: () => currentUser,
-  isAdmin: () => isAdminUser(currentUser),
+  isOwner: () => currentIsOwner,
+  isAdmin: () => hasAdminRole(),
+  getAdminsList: () => latestAdminsList,
+  getPendingChanges: () => latestPendingList,
   async signIn() {
     try {
       const res = await signInWithPopup(auth, provider);
@@ -181,14 +390,28 @@ window.BL_CLOUD = {
     await fbSignOut(auth);
   },
   saveWorkspace,
+  addAdmin,
+  removeAdmin,
+  submitPendingChange,
+  deletePendingChange,
+  approvePendingChange: (id) => markPendingStatus(id, 'approved'),
+  rejectPendingChange: (id) => markPendingStatus(id, 'rejected'),
   onAuthChange(fn) {
     authListeners.push(fn);
     if (currentUser !== null || authListeners.length === 1) {
-      try { fn(currentUser, isAdminUser(currentUser)); } catch {}
+      try { fn(currentUser, hasAdminRole(), currentIsOwner); } catch {}
     }
   },
   onWorkspaceChange(fn) {
     workspaceListeners.push(fn);
+  },
+  onAdminsListChange(fn) {
+    adminsListListeners.push(fn);
+    if (currentIsOwner) { try { fn(latestAdminsList); } catch {} }
+  },
+  onPendingChanges(fn) {
+    pendingListeners.push(fn);
+    if (hasAdminRole()) { try { fn(latestPendingList); } catch {} }
   },
 };
 
