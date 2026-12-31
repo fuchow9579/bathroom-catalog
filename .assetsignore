@@ -1,0 +1,17 @@
+tools
+raw-data
+template
+template-v2
+src
+scratch
+.git
+.github
+.gitignore
+.nojekyll
+.firebaserc
+firebase-applet-config.json
+firebase-blueprint.json
+firestore.rules
+README.md
+wrangler.jsonc
+.assetsignore
