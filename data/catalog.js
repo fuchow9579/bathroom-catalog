@@ -1,6 +1,6 @@
 /* Updated via Bathroom Library Admin Mode */
 window.CATALOG = {
- "generated": "2026-12-31",
+ "generated": "20261231080812",
  "brands": [
   {
    "id": "toto",

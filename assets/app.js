@@ -82,8 +82,9 @@
       } catch { resolve(); }
     });
   }
-  const photoOf = p => imgOverrides['photo:' + p.id] || p.image;
-  const drawingOf = p => imgOverrides['drawing:' + p.id] || p.drawing;
+  const withImgV = (url, v) => (!url || /^data:|^https?:/i.test(url)) ? url : `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(v)}`;
+  const photoOf = p => imgOverrides['photo:' + p.id] || withImgV(p.image, p.imgV || C.generated || '1');
+  const drawingOf = p => imgOverrides['drawing:' + p.id] || withImgV(p.drawing, p.drwV || C.generated || '1');
 
   function fileToDataUrl(file, maxPx = 1400, quality = 0.86) {
     return new Promise((resolve, reject) => {

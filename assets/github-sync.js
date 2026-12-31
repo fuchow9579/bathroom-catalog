@@ -30,6 +30,7 @@
   }
 
   function buildPayload({ catalog, products, imgOverrides, specOverrides }) {
+    const stamp = versionStamp();
     const clonedProducts = products.map(p => ({
       ...p,
       attrs: p.attrs ? { ...p.attrs } : {},
@@ -59,6 +60,7 @@
           targetPath = `images/${brandSlug}/${safeName(p.id)}${ext}`;
         }
         p.image = targetPath;
+        p.imgV = stamp;
         photoCount++;
       } else if (kind === 'drawing') {
         if (p.drawing && p.drawing.toLowerCase().endsWith(ext)) {
@@ -67,6 +69,7 @@
           targetPath = `images/${brandSlug}/drawings/${safeName(p.id)}${ext}`;
         }
         p.drawing = targetPath;
+        p.drwV = stamp;
         drawingCount++;
       } else {
         continue;
@@ -82,7 +85,7 @@
     const specCount = Object.keys(specOverrides || {}).length;
     const outCatalog = {
       ...catalog,
-      generated: new Date().toISOString().slice(0, 10),
+      generated: stamp,
       products: clonedProducts,
     };
     const catalogText = '/* Updated via Bathroom Library Admin Mode */\nwindow.CATALOG = ' + JSON.stringify(outCatalog, null, 1) + ';\n';
